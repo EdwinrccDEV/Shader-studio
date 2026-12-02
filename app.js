@@ -476,7 +476,7 @@ void main() {
   ]);
 
   function tokenize(line) {
-    const re = /([A-Za-z_]\w*)|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|(<<|>>|<=|>=|==|!=|&&|\|\||\+\+|--|\+=|-=|\*=|\/=|[-+*\/%<>=!&|^~?:,;(){}\[\]])/g;
+    const re = /([A-Za-z_]\w*)|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|(<<|>>|<=|>=|==|!=|&&|\|\||\+\+|--|\+=|-=|\*=|\/=|[-+*\/%<>=!&|^~?:,;(){}\[\].])/g;
     const out = [];
     let m;
     while ((m = re.exec(line))) {
@@ -495,6 +495,10 @@ void main() {
   function collectTypes(src) {
     const types = new Map();
     const clean = stripComments(src);
+    // lo que aporta el encabezado: sin esto `uv.x < 1` con `uv` de otro uniform no se arregla
+    for (const name of ['openfl_TextureSize', 'openfl_TextureCoordv', 'iResolution', 'iChannelResolution', 'camPos', 'camSize', 'camZoom']) {
+      types.set(name, 'float');
+    }
     const decl = /\b(int|uint|float|bool|vec2|vec3|vec4|ivec2|ivec3|ivec4|uvec2|uvec3|uvec4|mat2|mat3|mat4)\s+([A-Za-z_]\w*)/g;
     let m;
     while ((m = decl.exec(clean))) {
@@ -677,9 +681,12 @@ void main() {
       const tail = cut >= 0 ? line.slice(cut) : '';
       const noLogic = code.replace(/&&/g, ' ').replace(/\|\|/g, ' ');
       if (/[%&|^]|<<|>>/.test(noLogic)) return line; // bit a bit: float no sirve
-      const toks = tokenize(code);
+      // `float intensity = 1;` tampoco pasa en ES 3.00: el literal tiene que ser float
+      const declFixed = code.replace(/\bfloat(\s+[A-Za-z_]\w*\s*=\s*)(-?\d+)(\s*;)/g,
+        (all, mid, num, semi) => 'float' + mid + num + '.0' + semi);
+      const toks = tokenize(declFixed);
       if (!toks.length) return line;
-      const withArgs = applyEdits(code, argEdits(toks, types));
+      const withArgs = applyEdits(declFixed, argEdits(toks, types));
       const withOps = applyEdits(withArgs, opEdits(tokenize(withArgs), types));
       if (withOps === code) return line;
       count++;
@@ -688,10 +695,41 @@ void main() {
     return count ? { src: lines.join('\n'), count: count } : null;
   }
 
+  /** Valor por defecto de un `uniform ... = valor;` (para el panel de parámetros). */
+  function parseUniformDefault(type, text) {
+    const t = String(text).trim();
+    const nums = (t.match(/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) || []).map(Number);
+    const size = type === 'vec2' ? 2 : type === 'vec3' ? 3 : type === 'vec4' ? 4 : 0;
+    if (!nums.length) {
+      if (/true/.test(t)) return size ? new Array(size).fill(1) : 1;
+      if (/false/.test(t)) return size ? new Array(size).fill(0) : 0;
+      return undefined;
+    }
+    if (!size) return /int|bool/.test(type) ? Math.round(nums[0]) : nums[0];
+    if (nums.length === 1) return new Array(size).fill(nums[0]);
+    return nums.slice(0, size);
+  }
+
+  /**
+   * `uniform float cx = 0.5;` anda en OpenGL de escritorio pero GLSL ES lo rechaza
+   * ("cannot initialize this type of qualifier"): se saca el inicializador y el
+   * valor queda como valor inicial del parámetro.
+   */
+  function stripUniformDefaults(src, defaults) {
+    return src.split('\n').map((line) => {
+      const m = /^([ \t]*uniform[ \t]+)((?:(?:lowp|mediump|highp)[ \t]+)?)(\w+)[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*([^;]+);(.*)$/.exec(line);
+      if (!m) return line;
+      const val = parseUniformDefault(m[3], m[5]);
+      if (defaults && defaults[m[4]] === undefined && val !== undefined) defaults[m[4]] = val;
+      return m[1] + m[2] + m[3] + ' ' + m[4] + ';' + m[6];
+    }).join('\n');
+  }
+
   /** Expande un .frag de FNF al GLSL que WebGL entiende. */
-  function preprocess(src, es3) {
+  function preprocess(src, es3, defaults) {
     let body = String(src).replace(/\r\n?/g, '\n');
     body = body.replace(/^[ \t]*#pragma[ \t]+header[ \t]*$/gm, '');
+    body = stripUniformDefaults(body, defaults);
     // GLSL ES 3.00 ya permite los loops con tope no constante.
     if (!es3) body = fixDynamicLoops(body, collectConstants(body));
     const hoisted = hoistGlobals(body);
@@ -719,6 +757,30 @@ void main() {
     }
     if (/\biTime\b/.test(body) && !/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?float\s+iTime/.test(body)) {
       head.push('uniform float iTime;');
+    }
+    if (/\biTimeDelta\b/.test(body) && !/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?float\s+iTimeDelta/.test(body)) {
+      head.push('uniform float iTimeDelta;');
+    }
+    // Shaders de cámara (Psych/Codename): getCamPos/textureCam esperan la cámara.
+    // Como acá la cámara es el cuadro entero, _camSize = (0, 0, ancho, alto) y las
+    // dos funciones quedan casi identidad, pero el shader compila y se ve igual.
+    const definesCam = /\bvec2\s+getCamPos\s*\(/.test(body) || /\bvec2\s+camToOg\s*\(/.test(body);
+    if (/\b(?:getCamPos|camToOg|textureCam)\b/.test(body) && !definesCam) {
+      const tex = es3 ? 'texture' : 'texture2D';
+      head.push('uniform vec4 _camSize;');
+      head.push('float mapCam(float v, float inMin, float inMax, float outMin, float outMax) {');
+      head.push('  return outMin + (v - inMin) * (outMax - outMin) / (inMax - inMin);');
+      head.push('}');
+      head.push('vec4 camRect() { return _camSize / vec4(openfl_TextureSize, openfl_TextureSize); }');
+      head.push('vec2 getCamPos(vec2 pos) {');
+      head.push('  vec4 r = camRect();');
+      head.push('  return vec2(mapCam(pos.x, r.x, r.x + r.z, 0.0, 1.0), mapCam(pos.y, r.y, r.y + r.w, 0.0, 1.0));');
+      head.push('}');
+      head.push('vec2 camToOg(vec2 pos) {');
+      head.push('  vec4 r = camRect();');
+      head.push('  return vec2(mapCam(pos.x, 0.0, 1.0, r.x, r.x + r.z), mapCam(pos.y, 0.0, 1.0, r.y, r.y + r.w));');
+      head.push('}');
+      head.push('vec4 textureCam(sampler2D tex, vec2 pos) { return ' + tex + '(tex, camToOg(pos)); }');
     }
     if (/\bfragColor\b/.test(body) && !/#define\s+fragColor\b/.test(body)) {
       head.push('#define fragColor ' + (es3 ? 'fnfFragColor' : 'gl_FragColor'));
@@ -1019,10 +1081,16 @@ void main() {
     const prog = state.prog;
     if (!prog) return;
 
+    // iTimeDelta de ShaderToy: tiempo entre el cuadro anterior y este.
+    const delta = state.lastPassT === undefined ? 0 : Math.abs(t - state.lastPassT);
+    state.lastPassT = t;
+
     let unit = 0;
     for (const u of state.uniforms) {
       const loc = u.loc;
       if (!loc) continue;
+      if (u.name === 'iTimeDelta') { gl.uniform1f(loc, delta); continue; }
+      if (u.name === '_camSize') { gl.uniform4f(loc, 0, 0, state.W, state.H); continue; }
       if (u.type === gl.SAMPLER_2D) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, state.imageTex);
@@ -1160,7 +1228,8 @@ void main() {
     try {
       let workSrc = String(src);
       let floatCount = 0;
-      glsl = preprocess(workSrc, state.es3);
+      const defaults = {};
+      glsl = preprocess(workSrc, state.es3, defaults);
       let prog = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 3 && !prog; attempt++) {
@@ -1189,12 +1258,15 @@ void main() {
       for (const u of state.uniforms) {
         const n = u.type === state.gl.FLOAT_VEC2 ? 2 : u.type === state.gl.FLOAT_VEC3 ? 3 : u.type === state.gl.FLOAT_VEC4 ? 4 : 0;
         const cur = state.values[u.name];
+        const dflt = defaults[u.name]; // `uniform float cx = 0.5;` → 0.5
         if (n) {
-          if (!Array.isArray(cur) || cur.length !== n) state.values[u.name] = new Array(n).fill(1);
+          if (!Array.isArray(cur) || cur.length !== n) {
+            state.values[u.name] = (Array.isArray(dflt) && dflt.length === n) ? dflt.slice() : new Array(n).fill(1);
+          }
         } else if (cur === undefined) {
-          if (u.type === state.gl.BOOL) state.values[u.name] = true;
-          else if (u.type === state.gl.INT) state.values[u.name] = 1;
-          else if (u.type === state.gl.FLOAT) state.values[u.name] = 1;
+          if (u.type === state.gl.BOOL) state.values[u.name] = dflt === undefined ? true : !!dflt;
+          else if (u.type === state.gl.INT) state.values[u.name] = dflt === undefined ? 1 : Math.round(dflt);
+          else if (u.type === state.gl.FLOAT) state.values[u.name] = dflt === undefined ? 1 : +dflt;
         }
       }
 
@@ -1235,7 +1307,7 @@ void main() {
   /* ================================================================ *
    * 7. UI: parámetros del shader
    * ================================================================ */
-  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$)/i;
+  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|_camSize$)/i;
 
   function numberInput(value, step) {
     const inp = document.createElement('input');
@@ -2321,6 +2393,7 @@ void main() {
   window.ShaderStudio = {
     state: state, grabFrame: grabFrame, exportWebp: exportWebp, applyShader: applyShader,
     timeline: { setKey: tlSetKey, sample: tlSample, sync: syncTimeline, draw: drawTimeline },
+    preprocess: preprocess, fixIntFloatMix: fixIntFloatMix, collectTypes: collectTypes, tokenize: tokenize,
     loadWebP: loadWebP
   };
 
