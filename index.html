@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shader Studio — shaders .frag de FNF a PNG / WebP</title>
+<link rel="icon" type="image/png" href="windowIcon.png" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <h1>Shader <span>Studio</span></h1>
+    <em>shaders de Friday Night Funkin' (.frag) → PNG y WebP animado</em>
+  </div>
+  <div class="spacer"></div>
+  <div class="tip">Arrastra un <kbd>.frag</kbd> o una imagen acá · <kbd>espacio</kbd> play/pausa</div>
+</header>
+
+<main class="app">
+
+  <!-- ============ PREVIEW ============ -->
+  <div class="stage-col">
+    <div class="stage" id="stage">
+      <canvas id="view" width="512" height="512"></canvas>
+      <div class="stage-empty" id="stageEmpty">
+        <div>
+          <strong>Sin lienzo todavía</strong><br />
+          Cargá un <code>.frag</code> o una imagen para empezar.<br />
+          Los ejemplos <em>Fuego</em> y <em>Glitch</em> ya vienen cargados.
+        </div>
+      </div>
+    </div>
+    <div class="stage-bar">
+      <span class="chip" id="chipSize">lienzo <b id="statsSize">512×512</b></span>
+      <span class="chip" id="chipTime">t <b id="statsTime">0.00</b>s</span>
+      <span class="chip" id="chipSprite">sprite <b id="statsSprite">—</b></span>
+      <span class="chip" id="chipShader">shader <b id="statsShader">—</b></span>
+      <span class="chip" id="chipFps">render <b id="statsFps">—</b></span>
+    </div>
+
+    <!-- timeline: sólo tiene sentido en pantalla grande -->
+    <section class="timeline-card">
+      <div class="tl-head">
+        <h2>Timeline</h2>
+        <span class="tl-time">t <b id="tlTime">0.00</b>s · cuadro <b id="tlFrame">0</b>/<span id="tlFrames">48</span></span>
+        <span class="spacer"></span>
+        <label class="tl-zoom" for="tlZoom">Zoom</label>
+        <input type="range" id="tlZoom" min="3" max="40" step="1" value="16" title="Píxeles por cuadro" />
+        <span class="val" id="tlZoomOut">16 px/cuadro</span>
+        <button type="button" class="ghost small" id="tlFit">Ajustar</button>
+        <button type="button" class="ghost small" id="tlDelKey">Borrar key</button>
+      </div>
+      <div class="tl-body">
+        <div class="tl-names" id="tlNames"></div>
+        <div class="tl-scroll" id="tlScroll">
+          <canvas id="timeline" width="800" height="64"></canvas>
+        </div>
+      </div>
+      <div class="hint" id="tlHint"></div>
+    </section>
+  </div>
+
+  <!-- ============ PANELS ============ -->
+  <div class="panel-col">
+
+    <!-- shader -->
+    <section class="card">
+      <h2><span class="n">1</span> Shader</h2>
+      <div class="card-body">
+        <div class="row">
+          <div class="field grow">
+            <label for="shaderPreset">Ejemplo incluido</label>
+            <select id="shaderPreset">
+              <option value="fire">Fuego — sin sprite</option>
+              <option value="glitch">Glitch — necesita sprite</option>
+              <option value="custom">Personalizado</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <button type="button" id="openFrag">Cargar .frag…</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="fragSource">Código del shader</label>
+          <textarea id="fragSource" spellcheck="false"></textarea>
+        </div>
+
+        <div class="row split">
+          <button type="button" class="primary" id="applyFrag">Aplicar shader</button>
+          <button type="button" class="ghost small" id="resetFrag">Restaurar ejemplo</button>
+        </div>
+
+        <div class="status" id="shaderStatus"></div>
+
+        <details class="code" id="glslBox">
+          <summary>Ver GLSL compilado (con el preámbulo de Flixel)</summary>
+          <pre id="glslOut"></pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- imagen -->
+    <section class="card">
+      <h2><span class="n">2</span> Imagen / sprite</h2>
+      <div class="card-body">
+        <div class="row">
+          <button type="button" id="openImage">Cargar imagen…</button>
+          <button type="button" class="ghost small" id="clearImage">Quitar</button>
+        </div>
+        <div class="hint" id="imageInfo">Sin imagen: el lienzo queda transparente y el efecto se aplica solo.</div>
+        <div class="field">
+          <label for="imgBlend">Mezcla de la imagen</label>
+          <select id="imgBlend">
+            <option value="normal" selected>Normal</option>
+            <option value="add">Añadir (glow)</option>
+            <option value="screen">Pantalla</option>
+            <option value="multiply">Multiplicar</option>
+            <option value="lighten">Aclarar</option>
+            <option value="darken">Oscurecer</option>
+            <option value="overlay">Superponer</option>
+            <option value="difference">Diferencia</option>
+            <option value="luma">Quitar fondo negro (alfa = brillo)</option>
+            <option value="lumaInv">Quitar fondo blanco (alfa = oscuridad)</option>
+          </select>
+        </div>
+        <div class="hint" id="imgBlendHint">
+          <strong>Quitar fondo negro</strong> vuelve transparente lo oscuro y deja la imagen recortada
+          (sirve para niebla blanca sobre negro). <strong>Pantalla</strong> y <strong>Añadir</strong> también
+          borran el negro al mezclar. Los demás modos se mezclan con el fondo sólido del panel 5.
+        </div>
+        <div class="hint">
+          Los shaders que leen <code>bitmap</code> / <code>iChannel0</code> (como <em>Glitch</em>) necesitan una imagen.
+          Si no la usan (como <em>Fuego</em>) podés exportar el efecto solo, con transparencia.
+        </div>
+      </div>
+    </section>
+
+    <!-- tiempo y lienzo -->
+    <section class="card">
+      <h2><span class="n">3</span> Tiempo y lienzo</h2>
+      <div class="card-body">
+        <div class="row">
+          <button type="button" id="playBtn">Pausa</button>
+          <button type="button" class="ghost small" id="rewind">t = 0</button>
+          <span class="spacer"></span>
+          <div class="field grow" style="max-width: 190px;">
+            <label for="speed">Velocidad <span class="val" id="speedOut">1.00×</span></label>
+            <input type="range" id="speed" min="0" max="3" step="0.05" value="1" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="time">Tiempo <span class="val" id="timeOut">0.00 s</span></label>
+          <input type="range" id="time" min="0" max="10" step="0.01" value="0" />
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="canvasW">Ancho</label>
+            <input type="number" id="canvasW" min="16" max="2048" step="1" value="512" />
+          </div>
+          <div class="field">
+            <label for="canvasH">Alto</label>
+            <input type="number" id="canvasH" min="16" max="2048" step="1" value="512" />
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="ghost small" id="sizeFromImage">Usar tamaño de la imagen</button>
+          <button type="button" class="ghost small" id="sizeSquare">512×512</button>
+        </div>
+        <div class="field">
+          <label for="yAxis">Eje Y del shader</label>
+          <select id="yAxis">
+            <option value="shadertoy" selected>ShaderToy (y = 0 abajo)</option>
+            <option value="flixel">Flixel (y = 0 arriba)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- parametros -->
+    <section class="card">
+      <h2><span class="n">4</span> Parámetros del shader</h2>
+      <div class="card-body">
+        <div id="params"><div class="params-empty">— sin parámetros extra —</div></div>
+      </div>
+    </section>
+
+    <!-- salida -->
+    <section class="card">
+      <h2><span class="n">5</span> Salida</h2>
+      <div class="card-body">
+        <div class="grid2">
+          <div class="field">
+            <label for="bgMode">Fondo</label>
+            <select id="bgMode">
+              <option value="transparent">Transparente</option>
+              <option value="color">Color sólido</option>
+              <option value="image">Imagen original</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="bgColor">Color del fondo</label>
+            <input type="color" id="bgColor" value="#000000" />
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="blendMode">Mezcla</label>
+            <select id="blendMode">
+              <option value="normal">Normal</option>
+              <option value="additive">Aditivo (glow)</option>
+              <option value="screen">Pantalla</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="alphaMode">Canal alfa</label>
+            <select id="alphaMode">
+              <option value="shader">Del shader</option>
+              <option value="luma">Desde el brillo</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="alphaBoost">Intensidad del alfa <span class="val" id="alphaBoostOut">1.00×</span></label>
+          <input type="range" id="alphaBoost" min="0.1" max="6" step="0.05" value="1" />
+        </div>
+        <div class="hint" id="alphaWarning"></div>
+        <div class="hint" id="outputHint">
+          Para <em>Fuego</em>: fondo <strong>transparente</strong> + alfa <strong>desde el brillo</strong> deja la llama recortada.
+        </div>
+      </div>
+    </section>
+
+    <!-- exportar -->
+    <section class="card">
+      <h2><span class="n">6</span> Exportar</h2>
+      <div class="card-body">
+        <div class="row">
+          <button type="button" class="primary" id="exportPng">Exportar PNG (cuadro actual)</button>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--line);margin:2px 0;" />
+
+        <div class="grid2">
+          <div class="field">
+            <label for="expFps">FPS</label>
+            <select id="expFps">
+              <option value="12">12</option>
+              <option value="15">15</option>
+              <option value="24" selected>24</option>
+              <option value="30">30</option>
+              <option value="60">60</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="expDur">Duración (s)</label>
+            <input type="number" id="expDur" min="0.2" max="10" step="0.1" value="2" />
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="expQuality">Calidad (0–100)</label>
+            <input type="number" id="expQuality" min="0" max="100" step="1" value="90" />
+          </div>
+          <div class="field">
+            <label for="expLoop">Repeticiones</label>
+            <select id="expLoop">
+              <option value="0" selected>Infinito</option>
+              <option value="1">1</option>
+              <option value="3">3</option>
+              <option value="5">5</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="primary" id="exportWebp" style="flex:1;">Exportar WebP animado</button>
+        </div>
+        <div class="hint" id="exportInfo"></div>
+        <div class="progress"><i id="progress"></i></div>
+        <div class="status" id="expStatus"></div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer class="foot">
+  Los <code>.frag</code> se compilan tal cual vienen de Flixel/OpenFL: <code>#pragma header</code>,
+  <code>openfl_TextureCoordv</code>, <code>openfl_TextureSize</code>, <code>flixel_texture2D</code>,
+  <code>iTime</code> y <code>bitmap</code> se resuelven automáticamente.
+  Todo se procesa localmente: la imagen nunca sale de tu equipo.
+</footer>
+
+<input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />
+<input type="file" id="imageFile" accept="image/*" hidden />
+
+<script src="app.js" defer></script>
+</body>
+</html>
