@@ -617,7 +617,11 @@ void main() {
     let out = line;
     for (const e of uniq) {
       const text = out.slice(e.start, e.end);
-      out = out.slice(0, e.start) + (e.literal ? text + '.' : 'float(' + text + ')') + out.slice(e.end);
+      let rep;
+      if (e.literal) rep = text + '.';
+      else if (e.cast && e.cast !== 'float') rep = e.cast + '(float(' + text + '))';
+      else rep = 'float(' + text + ')';
+      out = out.slice(0, e.start) + rep + out.slice(e.end);
     }
     return out;
   }
@@ -669,6 +673,59 @@ void main() {
     return edits;
   }
 
+  /**
+   * Asignaciones con enteros a la derecha: `pos.x = 0;`, `float fi = i;` o
+   * `color /= steps * stepsInside;`. GLSL ES no convierte int → float solo en
+   * `=`, `+=`, `-=`, `*=` y `/=` (los operadores binarios ya los ve opEdits).
+   */
+  function assignEdits(toks, types) {
+    const ASSIGN = ['=', '+=', '-=', '*=', '/='];
+    const edits = [];
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i];
+      if (t.kind !== 'op' || ASSIGN.indexOf(t.text) < 0) continue;
+      const left = operandAt(toks, i - 1, types);
+      if (!left || left.type !== 'float') continue;
+
+      // fin de la expresión de la derecha (sin cruzar el paréntesis que la envuelve)
+      let end = -1;
+      let depth = 0;
+      for (let k = i + 1; k < toks.length; k++) {
+        const tk = toks[k];
+        if (tk.text === '(' || tk.text === '[') depth++;
+        else if (tk.text === ')' || tk.text === ']') {
+          if (depth === 0) { end = k; break; }
+          depth--;
+        } else if (depth === 0 && (tk.text === ';' || tk.text === ',')) { end = k; break; }
+      }
+      if (end <= i + 1) continue;
+      if (exprType(toks, i + 1, end - 1, types) !== 'int') continue;
+
+      // el destino manda: un componente va con float(), un vecN con vecN()
+      let cast = 'float';
+      const swz = toks[i - 2] && toks[i - 2].text === '.' ? toks[i - 1].text : '';
+      if (/^[xyzwrgba]{2,4}$/.test(swz)) {
+        if (t.text === '=') cast = 'vec' + swz.length;
+      } else {
+        let base = i - 1;
+        if (toks[base - 1] && toks[base - 1].text === '.') base -= 2;
+        const before = toks[base - 1];
+        if (t.text === '=' && before && /^vec[234]$/.test(before.text)) cast = before.text;
+      }
+
+      const first = toks[i + 1];
+      const single = end === i + 2 && first.kind === 'num' && /^[0-9]+$/.test(first.text);
+      edits.push({
+        type: 'int',
+        start: first.start,
+        end: toks[end - 1].end,
+        literal: single && cast === 'float',
+        cast: cast
+      });
+    }
+    return edits;
+  }
+
   /** Devuelve { src, count } con las conversiones agregadas, o null si no hacía falta. */
   function fixIntFloatMix(src) {
     const text = String(src).replace(/\r\n?/g, '\n');
@@ -688,9 +745,10 @@ void main() {
       if (!toks.length) return line;
       const withArgs = applyEdits(declFixed, argEdits(toks, types));
       const withOps = applyEdits(withArgs, opEdits(tokenize(withArgs), types));
-      if (withOps === code) return line;
+      const withAssign = applyEdits(withOps, assignEdits(tokenize(withOps), types));
+      if (withAssign === code) return line;
       count++;
-      return withOps + tail;
+      return withAssign + tail;
     });
     return count ? { src: lines.join('\n'), count: count } : null;
   }
@@ -760,6 +818,11 @@ void main() {
     }
     if (/\biTimeDelta\b/.test(body) && !/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?float\s+iTimeDelta/.test(body)) {
       head.push('uniform float iTimeDelta;');
+    }
+    // iMouse de ShaderToy: (x, y, clickX, clickY) en píxeles. Acá no hay mouse que
+    // seguir (el export tiene que ser idéntico al verlo): el centro del lienzo.
+    if (/\biMouse\b/.test(body) && !/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?vec4\s+iMouse/.test(body)) {
+      head.push('uniform vec4 iMouse;');
     }
     // Shaders de cámara (Psych/Codename): getCamPos/textureCam esperan la cámara.
     // Como acá la cámara es el cuadro entero, _camSize = (0, 0, ancho, alto) y las
@@ -1091,6 +1154,10 @@ void main() {
       if (!loc) continue;
       if (u.name === 'iTimeDelta') { gl.uniform1f(loc, delta); continue; }
       if (u.name === '_camSize') { gl.uniform4f(loc, 0, 0, state.W, state.H); continue; }
+      if (u.name === 'iMouse') {
+        gl.uniform4f(loc, state.W * 0.5, state.H * 0.5, state.W * 0.5, state.H * 0.5);
+        continue;
+      }
       if (u.type === gl.SAMPLER_2D) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, state.imageTex);
@@ -1307,7 +1374,7 @@ void main() {
   /* ================================================================ *
    * 7. UI: parámetros del shader
    * ================================================================ */
-  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|_camSize$)/i;
+  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$)/i;
 
   function numberInput(value, step) {
     const inp = document.createElement('input');
