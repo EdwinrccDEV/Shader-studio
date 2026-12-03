@@ -71,18 +71,31 @@
       <div class="card-body">
         <div class="row">
           <div class="field grow">
-            <label for="shaderPreset">Ejemplo incluido</label>
-            <select id="shaderPreset">
-              <option value="fire">Fuego — sin sprite</option>
-              <option value="glitch">Glitch — necesita sprite</option>
-              <option value="custom">Personalizado</option>
-            </select>
+            <label for="shaderPreset">Preset</label>
+            <select id="shaderPreset"></select>
           </div>
           <div class="field">
             <label>&nbsp;</label>
             <button type="button" id="openFrag">Cargar .frag…</button>
           </div>
         </div>
+
+        <div class="row split">
+          <div class="field grow">
+            <label for="presetName">Nombre para guardar</label>
+            <input type="text" id="presetName" spellcheck="false" maxlength="60" placeholder="mi-preset">
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <button type="button" class="ghost small" id="savePreset">Guardar</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <button type="button" class="ghost small" id="deletePreset" disabled>Borrar preset guardado</button>
+        </div>
+
+        <div class="hint" id="presetInfo">Los presets propios se guardan en este navegador (localStorage), no en el proyecto.</div>
 
         <div class="field">
           <label for="fragSource">Código del shader</label>

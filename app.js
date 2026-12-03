@@ -234,9 +234,11 @@ attribute vec2 aUv;
 uniform float uFlipUv;
 varying vec2 vUv;
 varying vec2 openfl_TextureCoordv;
+varying vec2 screenCoord;
 void main() {
   vUv = vec2(aUv.x, mix(aUv.y, 1.0 - aUv.y, uFlipUv));
   openfl_TextureCoordv = vUv;
+  screenCoord = vUv;
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
@@ -579,7 +581,16 @@ void main() {
       if (!ty) return null;
       return { type: ty, start: t.start, end: t.end, literal: false };
     }
-    if (t.text === ']') return null; // índices de array: no tocamos
+    // `color[0]` / `arr[i]`: el elemento tiene el tipo escalar del contenedor
+    if (t.text === ']') {
+      const open = matchingOpen(toks, idx);
+      if (open < 0) return null;
+      const base = toks[open - 1];
+      if (!base || base.kind !== 'id') return null;
+      const ty = GL_SCALAR[base.text] || types.get(base.text);
+      if (!ty) return null;
+      return { type: ty, start: base.start, end: t.end, literal: false };
+    }
     if (t.text === ')') {
       const open = matchingOpen(toks, idx);
       if (open < 0) return null;
@@ -619,19 +630,50 @@ void main() {
       const text = out.slice(e.start, e.end);
       let rep;
       if (e.literal) rep = text + '.';
-      else if (e.cast && e.cast !== 'float') rep = e.cast + '(float(' + text + '))';
+      else if (e.vecInt) rep = 'vec' + e.vecInt + '(' + text + ')';
+      else if (e.cast === 'int') rep = 'int(' + text + ')';
+      else if (e.cast && /^vec[234]$/.test(e.cast)) rep = e.cast + '(float(' + text + '))';
       else rep = 'float(' + text + ')';
       out = out.slice(0, e.start) + rep + out.slice(e.end);
     }
     return out;
   }
 
-  /** Literales enteros sueltos como argumento de funciones que esperan float. */
-  function argEdits(toks, types) {
+  /** Tipo esperado del argumento `a` según las firmas del propio shader. */
+  function expectedParam(sigs, name, arity, a) {
+    const list = sigs && sigs.get(name);
+    if (!list) return null;
+    const fitting = list.filter((p) => p.length === arity);
+    if (!fitting.length) return null;
+    let kind = null;
+    for (const p of fitting) {
+      const k = p[a];
+      if (k !== 'int' && k !== 'float') return null;
+      if (kind === null) kind = k;
+      else if (kind !== k) return null; // sobrecargas ambiguas: mejor no tocar
+    }
+    return kind;
+  }
+
+  /** Operando completo de un argumento (cubre `v.x`, `a[0]` y literales). */
+  function argOperand(toks, a, b, types) {
+    const start = toks[a];
+    if (start.kind === 'id' && toks[a + 1] && toks[a + 1].text === '.' && toks[b] && toks[b].kind === 'id') {
+      const ty = GL_SCALAR[start.text] || types.get(start.text);
+      return ty ? { type: ty, start: start.start, end: toks[b].end, literal: false } : null;
+    }
+    const o = operandAt(toks, a, types);
+    if (!o || o.end !== toks[b].end) return null;
+    return o;
+  }
+
+  /** Argumentos enteros donde la función espera float (y al revés). */
+  function argEdits(toks, types, sigs) {
     const edits = [];
     for (let i = 0; i < toks.length - 1; i++) {
       const t = toks[i];
-      if (t.kind !== 'id' || !FLOAT_FUNCS.has(t.text)) continue;
+      const known = FLOAT_FUNCS.has(t.text) || !!(sigs && sigs.has(t.text));
+      if (t.kind !== 'id' || !known) continue;
       if (toks[i + 1].text !== '(') continue;
       const close = matchingClose(toks, i + 1);
       if (close < 0) continue;
@@ -645,13 +687,91 @@ void main() {
       }
       const starts = [i + 2].concat(commas.map((c) => c + 1));
       const ends = commas.map((c) => c - 1).concat([close - 1]);
+      if (starts[0] > ends[0]) continue; // sin argumentos
       for (let a = 0; a < starts.length; a++) {
-        if (ends[a] !== starts[a]) continue; // sólo argumentos de un solo token
-        const o = operandAt(toks, starts[a], types);
-        if (o && o.type === 'int') edits.push(o);
+        const o = argOperand(toks, starts[a], ends[a], types);
+        if (!o) continue;
+        const want = expectedParam(sigs, t.text, starts.length, a) ||
+          (FLOAT_FUNCS.has(t.text) ? 'float' : null);
+        if (want === 'float' && o.type === 'int') { o.cast = 'float'; edits.push(o); }
+        else if (want === 'int' && o.type === 'float') { o.cast = 'int'; edits.push(o); }
       }
     }
     return edits;
+  }
+
+  /** Nombre → firmas (lista de tipos de parámetro) de las funciones del shader. */
+  function collectSignatures(src) {
+    const sigs = new Map();
+    const clean = stripComments(String(src).replace(/\r\n?/g, '\n'));
+    const re = /\b(?:void|bool|int|uint|float|vec2|vec3|vec4|ivec2|ivec3|ivec4|uvec2|uvec3|uvec4|mat2|mat3|mat4)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{/g;
+    let m;
+    while ((m = re.exec(clean))) {
+      const params = m[2].trim() ? m[2].split(',').map((p) => {
+        const text = p.trim().replace(/^(?:(?:const|in|out|inout|lowp|mediump|highp)\s+)+/, '');
+        const head = /^([A-Za-z_]\w*)/.exec(text);
+        return head ? (GL_SCALAR[head[1]] || 'float') : 'unknown';
+      }) : [];
+      if (!sigs.has(m[1])) sigs.set(m[1], []);
+      sigs.get(m[1]).push(params);
+    }
+    return sigs;
+  }
+
+  /**
+   * Tipos por línea con alcance de bloque. Antes era un solo mapa global y un
+   * `vec3 i` dentro de una función contagiaba a los `for (int i ...)` de más abajo.
+   */
+  function scopeTypes(src) {
+    const lines = stripComments(String(src).replace(/\r\n?/g, '\n')).split('\n');
+    //
+    // lo que aporta el encabezado: sin esto `openfl_TextureSize.x / 2` no se arregla
+    const header = new Map([
+      ['openfl_TextureSize', 'float'], ['openfl_TextureCoordv', 'float'],
+      ['iResolution', 'float'], ['iChannelResolution', 'float'],
+      ['camPos', 'float'], ['camSize', 'float'], ['camZoom', 'float']
+    ]);
+    const defines = new Map(header);
+    const defRe = /^[ \t]*#define[ \t]+([A-Za-z_]\w*)[ \t]+(-?[0-9.]+)[ \t]*$/gm;
+    let dm;
+    while ((dm = defRe.exec(lines.join('\n')))) {
+      defines.set(dm[1], /^-?[0-9]+$/.test(dm[2]) ? 'int' : 'float');
+    }
+    const frames = [new Map(defines)];
+    const out = [];
+    let depth = 0;
+    for (const line of lines) {
+      const closes = (line.match(/\}/g) || []).length;
+      const opens = (line.match(/\{/g) || []).length;
+      for (let k = 0; k < closes && depth > 0; k++) depth--;
+      frames.length = depth + 1;
+      if (!frames[depth]) frames[depth] = new Map();
+      const decl = /\b(int|uint|float|bool|vec2|vec3|vec4|ivec2|ivec3|ivec4|uvec2|uvec3|uvec4|mat2|mat3|mat4)\s+([A-Za-z_]\w*)/g;
+      let m;
+      while ((m = decl.exec(line))) {
+        if (!frames[depth].has(m[2])) frames[depth].set(m[2], GL_SCALAR[m[1]] || 'float');
+      }
+      const merged = new Map(defines);
+      for (let d = 0; d <= depth; d++) if (frames[d]) frames[d].forEach((v, k2) => merged.set(k2, v));
+      out.push(merged);
+      for (let k = 0; k < opens; k++) {
+        depth++;
+        if (!frames[depth]) frames[depth] = new Map();
+      }
+    }
+    return out;
+  }
+
+  /** Si el operando es `v` y sigue `.xy`/`.x`, el operando real es el swizzle. */
+  function withSwizzle(toks, idx, o) {
+    if (!o) return null;
+    const t = toks[idx];
+    const dot = toks[idx + 1];
+    const swz = toks[idx + 2];
+    if (t && t.kind === 'id' && dot && dot.text === '.' && swz && swz.kind === 'id' && /^[xyzwrgba]{1,4}$/.test(swz.text)) {
+      o.end = swz.end;
+    }
+    return o;
   }
 
   /** Operandos enteros junto a un operador con el otro lado float. */
@@ -664,11 +784,11 @@ void main() {
       const prev = toks[i - 1];
       const unary = (t.text === '-' || t.text === '+') && prev.kind === 'op' && ')]'.indexOf(prev.text) < 0;
       if (unary) continue;
-      const left = operandAt(toks, i - 1, types);
-      const right = operandAt(toks, i + 1, types);
+      const left = withSwizzle(toks, i - 1, operandAt(toks, i - 1, types));
+      const right = withSwizzle(toks, i + 1, operandAt(toks, i + 1, types));
       if (!left || !right) continue;
-      if (left.type === 'int' && right.type === 'float') edits.push(left);
-      else if (left.type === 'float' && right.type === 'int') edits.push(right);
+      if (left.type === 'int' && right.type === 'float') { left.cast = 'float'; edits.push(left); }
+      else if (left.type === 'float' && right.type === 'int') { right.cast = 'float'; edits.push(right); }
     }
     return edits;
   }
@@ -699,24 +819,38 @@ void main() {
         } else if (depth === 0 && (tk.text === ';' || tk.text === ',')) { end = k; break; }
       }
       if (end <= i + 1) continue;
-      if (exprType(toks, i + 1, end - 1, types) !== 'int') continue;
+      const rhsType = exprType(toks, i + 1, end - 1, types);
+      if (rhsType !== 'int' && rhsType !== 'float') continue;
 
-      // el destino manda: un componente va con float(), un vecN con vecN()
-      let cast = 'float';
-      const swz = toks[i - 2] && toks[i - 2].text === '.' ? toks[i - 1].text : '';
-      if (/^[xyzwrgba]{2,4}$/.test(swz)) {
-        if (t.text === '=') cast = 'vec' + swz.length;
-      } else {
-        let base = i - 1;
-        if (toks[base - 1] && toks[base - 1].text === '.') base -= 2;
-        const before = toks[base - 1];
-        if (t.text === '=' && before && /^vec[234]$/.test(before.text)) cast = before.text;
+      // una declaración explícita manda sobre el mapa (`for (int i = ...)`)
+      let lhsType = left.type;
+      let base = i - 1;
+      let swz = '';
+      if (toks[base - 1] && toks[base - 1].text === '.') {
+        swz = toks[base].text; // `pos.xy = ...`
+        base -= 2;
       }
+      const before = toks[base - 1];
+      if (before && GL_SCALAR[before.text]) lhsType = GL_SCALAR[before.text];
+
+      let cast = null;
+      if (lhsType === 'float' && rhsType === 'int') {
+        cast = 'float';
+        // el destino manda: una declaración de vecN necesita su constructor
+        if (/^[xyzwrgba]{2,4}$/.test(swz)) {
+          if (t.text === '=') cast = 'vec' + swz.length;
+        } else if (t.text === '=' && before && /^vec[234]$/.test(before.text)) {
+          cast = before.text;
+        }
+      } else if (lhsType === 'int' && rhsType === 'float') {
+        cast = 'int';
+      }
+      if (!cast) continue;
 
       const first = toks[i + 1];
       const single = end === i + 2 && first.kind === 'num' && /^[0-9]+$/.test(first.text);
       edits.push({
-        type: 'int',
+        type: rhsType,
         start: first.start,
         end: toks[end - 1].end,
         literal: single && cast === 'float',
@@ -726,12 +860,80 @@ void main() {
     return edits;
   }
 
+  /** dimensión de los `ivecN`/`uvecN` declarados, para convertirlos con vecN() */
+  function vectorIntDims(src) {
+    const dims = new Map();
+    const clean = stripComments(String(src).replace(/\r\n?/g, '\n'));
+    const re = /\b[ui]vec([234])\s+([A-Za-z_]\w*)/g;
+    let m;
+    while ((m = re.exec(clean))) dims.set(m[2], Number(m[1]));
+    return dims;
+  }
+
+  /**
+   * Argumentos enteros sueltos en llamadas repartidas en varias líneas (el pase
+   * normal trabaja línea por línea y ahí no ve el paréntesis que cierra).
+   */
+  function multilineCallEdits(toks, sigs, text) {
+    const edits = [];
+    if (!sigs || !sigs.size) return edits;
+    const lineStart = [0];
+    for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStart.push(i + 1);
+    const lineOf = (off) => {
+      let lo = 0;
+      let hi = lineStart.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (lineStart[mid] <= off) lo = mid; else hi = mid - 1;
+      }
+      return lo;
+    };
+    for (let i = 0; i < toks.length - 1; i++) {
+      const t = toks[i];
+      if (t.kind !== 'id' || !sigs.has(t.text) || !toks[i + 1] || toks[i + 1].text !== '(') continue;
+      const close = matchingClose(toks, i + 1);
+      if (close < 0) continue;
+      if (lineOf(t.start) === lineOf(toks[close].start)) continue; // de una línea: lo ve el pase normal
+      const commas = [];
+      let depth = 0;
+      for (let k = i + 2; k < close; k++) {
+        const tk = toks[k];
+        if (tk.text === '(' || tk.text === '[') depth++;
+        else if (tk.text === ')' || tk.text === ']') depth--;
+        else if (tk.text === ',' && depth === 0) commas.push(k);
+      }
+      const starts = [i + 2].concat(commas.map((c) => c + 1));
+      const ends = commas.map((c) => c - 1).concat([close - 1]);
+      if (starts[0] > ends[0]) continue;
+      for (let a = 0; a < starts.length; a++) {
+        const one = toks[starts[a]];
+        if (!one || ends[a] !== starts[a] || one.kind !== 'num' || !/^[0-9]+$/.test(one.text)) continue;
+        if (expectedParam(sigs, t.text, starts.length, a) !== 'float') continue;
+        edits.push({ type: 'int', start: one.start, end: one.end, literal: true, cast: 'float' });
+      }
+    }
+    return edits;
+  }
+
   /** Devuelve { src, count } con las conversiones agregadas, o null si no hacía falta. */
   function fixIntFloatMix(src) {
     const text = String(src).replace(/\r\n?/g, '\n');
-    const types = collectTypes(text);
-    let count = 0;
-    const lines = text.split('\n').map((line) => {
+    const sigs = collectSignatures(text);
+    // primero las llamadas que ocupan varias líneas (offsets del texto original)
+    const multi = multilineCallEdits(tokenize(text), sigs, text);
+    const work = multi.length ? applyEdits(text, multi) : text;
+    const scoped = scopeTypes(work);
+    const vecDims = vectorIntDims(work);
+    const vecIntFix = (edits, code) => edits.map((e) => {
+      const raw = code.slice(e.start, e.end);
+      const dim = /^[A-Za-z_]\w*$/.test(raw) ? vecDims.get(raw) : 0;
+      if (!dim || e.cast !== 'float') return e;
+      const c = Object.assign({}, e, { cast: null, vecInt: dim, literal: false });
+      return c;
+    });
+    let count = multi.length;
+    const lines = work.split('\n').map((line, li) => {
+      const types = scoped[li] || new Map();
       if (!line || /^[ \t]*#/.test(line) || /\b0[xX][0-9a-fA-F]/.test(line)) return line;
       const cut = line.indexOf('//');
       const code = cut >= 0 ? line.slice(0, cut) : line;
@@ -743,8 +945,8 @@ void main() {
         (all, mid, num, semi) => 'float' + mid + num + '.0' + semi);
       const toks = tokenize(declFixed);
       if (!toks.length) return line;
-      const withArgs = applyEdits(declFixed, argEdits(toks, types));
-      const withOps = applyEdits(withArgs, opEdits(tokenize(withArgs), types));
+      const withArgs = applyEdits(declFixed, vecIntFix(argEdits(toks, types, sigs), declFixed));
+      const withOps = applyEdits(withArgs, vecIntFix(opEdits(tokenize(withArgs), types), withArgs));
       const withAssign = applyEdits(withOps, assignEdits(tokenize(withOps), types));
       if (withAssign === code) return line;
       count++;
@@ -787,6 +989,13 @@ void main() {
   function preprocess(src, es3, defaults) {
     let body = String(src).replace(/\r\n?/g, '\n');
     body = body.replace(/^[ \t]*#pragma[ \t]+header[ \t]*$/gm, '');
+    // Directivas que GLSL ES no entiende o que el estudio resuelve solo: el
+    // `#version` lo pone createShader, `#pragma opengl` no significa nada acá y
+    // los `#include`/`#import` de ShaderTool y V-Slice no se pueden leer desde
+    // un HTML suelto (se ignoran y se avisa en el estado).
+    body = body.replace(/^[ \t]*#version[^\n]*$/gm, '');
+    body = body.replace(/^[ \t]*#(?:include|import)[^\n]*$/gm, '');
+    body = body.replace(/^[ \t]*#pragma[ \t]+opengl[ \t]*$/gm, '');
     body = stripUniformDefaults(body, defaults);
     // GLSL ES 3.00 ya permite los loops con tope no constante.
     if (!es3) body = fixDynamicLoops(body, collectConstants(body));
@@ -795,6 +1004,7 @@ void main() {
 
     const has = (re) => re.test(body);
     const head = [];
+    const tail = [];
     head.push('#ifdef GL_FRAGMENT_PRECISION_HIGH');
     head.push('precision highp float;');
     head.push('#else');
@@ -845,6 +1055,74 @@ void main() {
       head.push('}');
       head.push('vec4 textureCam(sampler2D tex, vec2 pos) { return ' + tex + '(tex, camToOg(pos)); }');
     }
+    // Encabezado de Flixel: estas variables las inyecta el motor. Acá no hay
+    // transformación de color por sprite, así que van con valores neutros.
+    const typed = (name) => new RegExp('\\b(?:lowp\\s+|mediump\\s+|highp\\s+)?(?:float|vec2|vec3|vec4|int|bool)\\s+' + name + '\\b').test(body);
+    const injected = new Set();
+    const need = (name, type) => {
+      if (injected.has(name) || typed(name)) return;
+      injected.add(name);
+      head.push('uniform ' + type + ' ' + name + ';');
+    };
+    const colorVars = [['openfl_ColorMultiplierv', 'vec4'], ['openfl_ColorOffsetv', 'vec4']];
+    if (/\bopenfl_Alphav\b/.test(body)) need('openfl_Alphav', 'float');
+    for (const [n, t] of colorVars) {
+      if (new RegExp('\\b' + n + '\\b').test(body)) need(n, t);
+    }
+    // Banderas que V-Slice le pasa al shader: sin transformación de color, false.
+    for (const n of ['hasTransform', 'hasColorTransform', 'hasColorOffset']) {
+      if (new RegExp('\\b' + n + '\\b').test(body) && !typed(n)) head.push('const bool ' + n + ' = false;');
+    }
+    // `map(valor, min, max, nuevoMin, nuevoMax)`: helper de Psych que varios
+    // shaders usan sin definirlo.
+    if (/\bmap\s*\(/.test(body) && !/\b(?:float|vec[234])\s+map\s*\(/.test(body)) {
+      head.push('float map(float v, float inMin, float inMax, float outMin, float outMax) {');
+      head.push('  return outMin + (v - inMin) * (outMax - outMin) / (inMax - inMin);');
+      head.push('}');
+    }
+    // `applyFlixelEffects`: el pipeline de transformación de color de V-Slice.
+    if (/\bapplyFlixelEffects\s*\(/.test(body) && !/\bvec4\s+applyFlixelEffects\s*\(/.test(body)) {
+      need('openfl_Alphav', 'float');
+      for (const [n, t] of colorVars) need(n, t);
+      head.push('vec4 applyFlixelEffects(vec4 c) {');
+      head.push('  vec4 r = clamp(c * openfl_ColorMultiplierv + openfl_ColorOffsetv, 0.0, 1.0);');
+      head.push('  return vec4(r.rgb * openfl_Alphav, r.a * openfl_Alphav);');
+      head.push('}');
+    }
+    // Uniforms de post-proceso de V-Slice (base/postprocess.frag): la cámara acá
+    // es el cuadro entero, así que screenToFrame queda identidad.
+    if (/\buCameraBounds\b/.test(body)) need('uCameraBounds', 'vec4');
+    if (/\buFrameBounds\b/.test(body)) need('uFrameBounds', 'vec4');
+    if (/\buScreenResolution\b/.test(body)) need('uScreenResolution', 'vec2');
+    if (/\b(?:screenCoord|screenToWorld|worldToScreen|screenToFrame|screenToBitmap|sampleBitmapScreen|sampleBitmapWorld)\b/.test(body)) {
+      // los helpers pueden necesitar los dos uniforms aunque el shader no los nombre
+      need('uCameraBounds', 'vec4');
+      need('uFrameBounds', 'vec4');
+      // screenCoord lo entrega el vertex shader (la coord de textura del cuadro)
+      if (!/\bvec2\s+screenCoord\b/.test(body)) head.push(es3 ? 'in vec2 screenCoord;' : 'varying vec2 screenCoord;');
+      const tex = es3 ? 'texture' : 'texture2D';
+      // Se declaran en el encabezado y se definen después del cuerpo: así pueden
+      // usar uniforms que declara el propio shader (uCameraBounds) sin duplicarlos.
+      const helpers = [
+        ['screenToWorld',
+          'vec2 screenToWorld(vec2 p) { return vec2(uCameraBounds.x + p.x * (uCameraBounds.z - uCameraBounds.x), uCameraBounds.y + p.y * (uCameraBounds.w - uCameraBounds.y)); }'],
+        ['worldToScreen',
+          'vec2 worldToScreen(vec2 p) { return vec2((p.x - uCameraBounds.x) / (uCameraBounds.z - uCameraBounds.x), (p.y - uCameraBounds.y) / (uCameraBounds.w - uCameraBounds.y)); }'],
+        ['screenToFrame',
+          'vec2 screenToFrame(vec2 p) { return vec2((clamp(p.x, uFrameBounds.x, uFrameBounds.z) - uFrameBounds.x) / (uFrameBounds.z - uFrameBounds.x), (clamp(p.y, uFrameBounds.y, uFrameBounds.w) - uFrameBounds.y) / (uFrameBounds.w - uFrameBounds.y)); }'],
+        ['screenToBitmap',
+          'vec2 screenToBitmap(vec2 p) { return p * (openfl_TextureCoordv / screenCoord); }'],
+        ['sampleBitmapScreen',
+          'vec4 sampleBitmapScreen(vec2 p) { return ' + tex + '(bitmap, screenToBitmap(p)); }'],
+        ['sampleBitmapWorld',
+          'vec4 sampleBitmapWorld(vec2 p) { return sampleBitmapScreen(worldToScreen(p)); }']
+      ];
+      for (const h of helpers) {
+        if (new RegExp('\\bvec[234]\\s+' + h[0] + '\\s*\\(').test(body)) continue;
+        head.push(h[1].slice(0, h[1].indexOf(')') + 1) + ';');
+        tail.push(h[1]);
+      }
+    }
     if (/\bfragColor\b/.test(body) && !/#define\s+fragColor\b/.test(body)) {
       head.push('#define fragColor ' + (es3 ? 'fnfFragColor' : 'gl_FragColor'));
     }
@@ -864,6 +1142,7 @@ void main() {
     if (wrapped) parts.push('#define main fnfMain');
     parts.push('#line 1');
     parts.push(body);
+    if (tail.length) parts.push(tail.join('\n'));
     if (wrapped) {
       parts.push('#undef main');
       parts.push('#undef mainImage');
@@ -1158,6 +1437,16 @@ void main() {
         gl.uniform4f(loc, state.W * 0.5, state.H * 0.5, state.W * 0.5, state.H * 0.5);
         continue;
       }
+      // valores neutros del encabezado de Flixel (no hay color transform)
+      if (u.name === 'openfl_Alphav') { gl.uniform1f(loc, 1); continue; }
+      if (u.name === 'openfl_ColorMultiplierv') { gl.uniform4f(loc, 1, 1, 1, 1); continue; }
+      if (u.name === 'openfl_ColorOffsetv') { gl.uniform4f(loc, 0, 0, 0, 0); continue; }
+      // cámara = cuadro entero, igual que _camSize
+      if (u.name === 'uCameraBounds' || u.name === 'uFrameBounds') {
+        gl.uniform4f(loc, 0, 0, state.W, state.H);
+        continue;
+      }
+      if (u.name === 'uScreenResolution') { gl.uniform2f(loc, state.W, state.H); continue; }
       if (u.type === gl.SAMPLER_2D) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, state.imageTex);
@@ -1360,8 +1649,10 @@ void main() {
       state.alphaTouched = false;
       checkShaderAlpha();
       status.className = 'status ok';
+      const ignoredIncludes = (String(src).match(/^[ \t]*#(?:include|import)\b/gm) || []).length;
       status.textContent = 'Shader "' + state.shaderLabel + '" compilado y aplicado.' +
         (floatCount ? ' Se agregaron ' + floatCount + ' conversiones int → float: WebGL no las hace solo.' : '') +
+        (ignoredIncludes ? ' Se ignoraron ' + ignoredIncludes + ' #include/#import (el estudio no puede leer archivos sueltos).' : '') +
         (sprite ? '' : ' No usa la imagen: podés exportar el efecto solo.');
     } catch (err) {
       status.className = 'status err';
@@ -1374,7 +1665,7 @@ void main() {
   /* ================================================================ *
    * 7. UI: parámetros del shader
    * ================================================================ */
-  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$)/i;
+  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$|uCameraBounds$|uFrameBounds$|uScreenResolution$)/i;
 
   function numberInput(value, step) {
     const inp = document.createElement('input');
@@ -1662,17 +1953,142 @@ void main() {
       const text = String(reader.result || '');
       $('fragSource').value = text;
       $('shaderPreset').value = 'custom';
+      syncPresetButtons();
+      $('presetName').value = String(file.name).replace(/\.(frag|glsl)$/i, '');
       $('statsShader').textContent = file.name;
       applyShader(text, file.name);
     };
     reader.readAsText(file);
   }
 
+  /* ---- presets propios, guardados en el navegador (localStorage) ---- */
+  const PRESET_STORE = 'shaderstudio.presets';
+
+  /** Presets guardados: [{ name, source, savedAt }]. */
+  function savedPresets() {
+    try {
+      const raw = window.localStorage.getItem(PRESET_STORE);
+      const list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) return [];
+      return list.filter((p) => p && typeof p.name === 'string' && typeof p.source === 'string');
+    } catch (e) {
+      return []; // localStorage bloqueado o JSON roto: se arranca sin guardados
+    }
+  }
+
+  function storePresets(list) {
+    try {
+      window.localStorage.setItem(PRESET_STORE, JSON.stringify(list));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function presetHint(text) {
+    const el = $('presetInfo');
+    if (el) el.textContent = text;
+  }
+
+  /** Preset por clave (`fire`, `local:mi-preset`); null si no existe. */
+  function presetSource(key) {
+    if (key && key.indexOf('local:') === 0) {
+      const name = key.slice(6);
+      const p = savedPresets().filter((x) => x.name === name)[0];
+      return p ? { label: p.name, source: p.source } : null;
+    }
+    return PRESETS[key] || null;
+  }
+
+  function syncPresetButtons() {
+    const key = $('shaderPreset').value;
+    $('deletePreset').disabled = key.indexOf('local:') !== 0;
+  }
+
+  /** Rehace el <select>: incluidos, guardados y “personalizado”. */
+  function refreshPresetSelect(keep) {
+    const sel = $('shaderPreset');
+    const current = keep === undefined ? sel.value : keep;
+    sel.textContent = '';
+
+    const built = document.createElement('optgroup');
+    built.label = 'Incluidos';
+    for (const key of Object.keys(PRESETS)) {
+      const o = document.createElement('option');
+      o.value = key;
+      o.textContent = PRESETS[key].label +
+        (usesBitmap(PRESETS[key].source) ? ' — necesita sprite' : ' — sin sprite');
+      built.appendChild(o);
+    }
+    sel.appendChild(built);
+
+    const saved = savedPresets();
+    if (saved.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'Guardados en este navegador';
+      for (const p of saved) {
+        const o = document.createElement('option');
+        o.value = 'local:' + p.name;
+        o.textContent = p.name;
+        group.appendChild(o);
+      }
+      sel.appendChild(group);
+    }
+
+    const custom = document.createElement('option');
+    custom.value = 'custom';
+    custom.textContent = 'Personalizado';
+    sel.appendChild(custom);
+
+    const exists = Array.prototype.some.call(sel.options, (o) => o.value === current);
+    sel.value = exists ? current : 'custom';
+    syncPresetButtons();
+  }
+
+  /** Guarda el código del editor como preset del navegador (reemplaza si el nombre existe). */
+  function saveCurrentPreset() {
+    const src = $('fragSource').value;
+    if (!src.trim()) {
+      presetHint('No hay código en el editor para guardar.');
+      return;
+    }
+    const suggested = String(state.shaderLabel || 'preset').replace(/\.(frag|glsl)$/i, '');
+    const name = ($('presetName').value.trim() || suggested).slice(0, 60);
+    if (!name) {
+      presetHint('Poné un nombre para el preset.');
+      return;
+    }
+    const list = savedPresets();
+    const at = list.findIndex((p) => p.name === name);
+    if (at >= 0 && !window.confirm('Ya existe el preset "' + name + '". ¿Reemplazarlo?')) return;
+    const entry = { name: name, source: src, savedAt: Date.now() };
+    if (at >= 0) list[at] = entry;
+    else list.push(entry);
+    if (!storePresets(list)) {
+      presetHint('El navegador no dejó guardar: localStorage está bloqueado o sin espacio.');
+      return;
+    }
+    $('presetName').value = name;
+    refreshPresetSelect('local:' + name);
+    presetHint('Preset "' + name + '" guardado en este navegador (' + list.length + ' en total).');
+  }
+
+  function deleteCurrentPreset() {
+    const key = $('shaderPreset').value;
+    if (key.indexOf('local:') !== 0) return;
+    const name = key.slice(6);
+    if (!window.confirm('¿Borrar el preset "' + name + '"? No se puede deshacer.')) return;
+    storePresets(savedPresets().filter((p) => p.name !== name));
+    refreshPresetSelect('custom');
+    presetHint('Preset "' + name + '" borrado.');
+  }
+
   function loadPreset(key) {
-    const p = PRESETS[key];
+    const p = presetSource(key);
     if (!p) return;
     $('fragSource').value = p.source;
     $('shaderPreset').value = key;
+    syncPresetButtons();
     applyShader(p.source, p.label);
     if (!usesBitmap(p.source) && !state.image) {
       // el efecto solo se ve mejor en un lienzo cuadrado
@@ -2285,12 +2701,25 @@ void main() {
 
     $('shaderPreset').addEventListener('change', (e) => {
       const v = e.target.value;
+      syncPresetButtons();
+      const p = presetSource(v);
+      if (p) $('presetName').value = String(p.label).replace(/\.(frag|glsl)$/i, '');
       if (v === 'custom') return;
       loadPreset(v);
     });
 
+    $('savePreset').addEventListener('click', saveCurrentPreset);
+    $('deletePreset').addEventListener('click', deleteCurrentPreset);
+    $('presetName').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveCurrentPreset();
+      }
+    });
+
     $('applyFrag').addEventListener('click', () => {
       $('shaderPreset').value = 'custom';
+      syncPresetButtons();
       applyShader($('fragSource').value, 'personalizado');
     });
 
@@ -2451,6 +2880,7 @@ void main() {
     wireTimeline();
     syncOutputUI();
     $('imgBlend').value = state.imageBlend;
+    refreshPresetSelect('fire');
     loadPreset('fire');
     syncTimeline();
     requestAnimationFrame(tick);
@@ -2461,6 +2891,8 @@ void main() {
     state: state, grabFrame: grabFrame, exportWebp: exportWebp, applyShader: applyShader,
     timeline: { setKey: tlSetKey, sample: tlSample, sync: syncTimeline, draw: drawTimeline },
     preprocess: preprocess, fixIntFloatMix: fixIntFloatMix, collectTypes: collectTypes, tokenize: tokenize,
+    scopeTypes: scopeTypes, collectSignatures: collectSignatures,
+    presets: { list: savedPresets, refresh: refreshPresetSelect },
     loadWebP: loadWebP
   };
 
