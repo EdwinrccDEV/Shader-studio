@@ -1297,6 +1297,7 @@ void main() {
     state.glCanvas.height = H;
     state.rawPixels = null;
     state.viewImage = null;
+    state.viewStage = null;
 
     if (state.sceneTex) gl.deleteTexture(state.sceneTex);
     if (state.fbo) gl.deleteFramebuffer(state.fbo);
@@ -1334,6 +1335,7 @@ void main() {
     if (!okOut) throw new Error('No se pudo crear la salida de ' + W + '×' + H + '.');
 
     refreshImageTexture();
+    layoutView();
     $('statsSize').textContent = W + '×' + H;
     updateExportInfo();
   }
@@ -1557,14 +1559,49 @@ void main() {
     return readPixelsFlipped(t);
   }
 
-  /** Muestra en la vista exactamente los píxeles que se exportarían. */
+  /** Lienzo auxiliar con el cuadro completo: la vista se escala desde acá. */
+  function viewStage() {
+    let st = state.viewStage;
+    if (!st || st.canvas.width !== state.W || st.canvas.height !== state.H) {
+      const c = st ? st.canvas : document.createElement('canvas');
+      c.width = state.W;
+      c.height = state.H;
+      st = { canvas: c, ctx: c.getContext('2d') };
+      state.viewStage = st;
+    }
+    return st;
+  }
+
+  /**
+   * Muestra en la vista exactamente los píxeles que se exportarían.
+   * El canvas visible se pinta al tamaño que ocupa en pantalla (× zoom × dpr):
+   * así no se deja un bitmap gigante para que el navegador lo reduzca y, al
+   * acercarse, se ve el detalle real en vez de una copia agrandada.
+   */
   function present() {
     if (!state.view2d) return;
     if (!state.viewImage || state.viewImage.width !== state.W || state.viewImage.height !== state.H) {
       state.viewImage = state.view2d.createImageData(state.W, state.H);
     }
     readPixelsFlipped(state.time, state.viewImage.data);
-    state.view2d.putImageData(state.viewImage, 0, 0);
+
+    const full = viewStage();
+    full.ctx.putImageData(state.viewImage, 0, 0);
+
+    const view = $('view');
+    const dpr = window.devicePixelRatio || 1;
+    const bw = clamp(Math.round(view.clientWidth * viewport.scale * dpr), 1, state.W);
+    const bh = clamp(Math.round(view.clientHeight * viewport.scale * dpr), 1, state.H);
+    if (view.width !== bw || view.height !== bh) {
+      view.width = bw;
+      view.height = bh;
+    }
+
+    const ctx = state.view2d;
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(full.canvas, 0, 0, state.W, state.H, 0, 0, bw, bh);
   }
 
   function hexToRgb(hex) {
@@ -1927,14 +1964,22 @@ void main() {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
       state.image = img;
-      state.W = img.naturalWidth;
-      state.H = img.naturalHeight;
-      $('canvasW').value = String(state.W);
-      $('canvasH').value = String(state.H);
-      resizeTargets();
-      $('imageInfo').textContent = file.name + ' — ' + state.W + '×' + state.H +
+      $('imageInfo').textContent = file.name + ' — ' + iw + '×' + ih +
         ' · ' + (file.size / 1024).toFixed(0) + ' KB';
+      // El lienzo toma el tamaño de la imagen al importarla: es el mismo ajuste
+      // que el botón «Usar tamaño de la imagen», así que ya no hace falta tocarlo.
+      if (iw !== state.W || ih !== state.H) {
+        state.W = iw;
+        state.H = ih;
+        $('canvasW').value = String(iw);
+        $('canvasH').value = String(ih);
+        resizeTargets();
+        resetView();
+      }
+      refreshImageTexture();
       checkShaderAlpha();
       requestRender();
       URL.revokeObjectURL(url);
@@ -2111,6 +2156,7 @@ void main() {
     $('canvasW').value = String(W);
     $('canvasH').value = String(H);
     resizeTargets();
+    resetView();
     requestRender();
   }
 
@@ -2743,6 +2789,22 @@ void main() {
     applyView();
   }
 
+  /**
+   * Tamaño en CSS del lienzo: encaja en el stage (el zoom se aplica después con
+   * la transform). Al fijarlo acá, el bitmap de la vista puede cambiar de tamaño
+   * sin mover el layout.
+   */
+  function layoutView() {
+    const view = $('view');
+    const stage = $('stage');
+    if (!view || !stage) return;
+    const availW = Math.max(32, stage.clientWidth - 24);
+    const availH = Math.max(32, Math.round(window.innerHeight * 0.6));
+    const f = Math.min(1, availW / state.W, availH / state.H);
+    view.style.width = Math.max(1, Math.round(state.W * f)) + 'px';
+    view.style.height = Math.max(1, Math.round(state.H * f)) + 'px';
+  }
+
   function zoomStep(factor) {
     const r = $('stage').getBoundingClientRect();
     setViewZoom(viewport.scale * factor, r.left + r.width / 2, r.top + r.height / 2);
@@ -2789,6 +2851,9 @@ void main() {
     $('zoomVal').addEventListener('click', resetView);
     $('themeBtn').addEventListener('click', () => applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true));
 
+    window.addEventListener('resize', () => { layoutView(); applyView(); });
+
+    layoutView();
     applyView();
   }
 
