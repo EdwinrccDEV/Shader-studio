@@ -210,6 +210,9 @@ void mainImage()
     glsl: '',
     image: null,
     imageBlend: 'normal',
+    sheet: null,           // spritesheet activo: { image, frames, anims, anim, frame, fps, ... }
+    sheetPending: null,    // XML leído esperando su PNG
+    frameCanvas: null,     // recorte del cuadro actual (lo único que ven el shader y el lienzo)
     W: 512,
     H: 512,
     yAxis: 'shadertoy',
@@ -1860,7 +1863,16 @@ void main() {
     const info = $('exportInfo');
     const webpBtn = $('exportWebp');
     const fps = clamp(Math.round(Number($('expFps').value) || 24), 1, 60);
-    const dur = clamp(Number($('expDur').value) || 1, 0.1, 10);
+    const anim = sheetAnimInfo();
+
+    // con un spritesheet la duración la manda la animación elegida
+    if (anim) {
+      $('expDur').value = anim.dur.toFixed(2);
+      $('expDur').disabled = true;
+    } else {
+      $('expDur').disabled = !state.hasTime;
+    }
+    const dur = anim ? anim.dur : clamp(Number($('expDur').value) || 1, 0.1, 10);
     const frames = Math.max(1, Math.round(dur * fps));
     const ms = Math.round(1000 / fps);
 
@@ -1868,9 +1880,9 @@ void main() {
     $('time').max = String(dur);
     if (state.time > dur) state.time = dur;
 
-    ['expFps', 'expDur', 'expLoop', 'expQuality'].forEach((id) => { $(id).disabled = !state.hasTime; });
+    ['expFps', 'expLoop', 'expQuality'].forEach((id) => { $(id).disabled = !(state.hasTime || anim); });
 
-    if (!state.hasTime) {
+    if (!state.hasTime && !anim) {
       webpBtn.disabled = true;
       info.textContent = 'Shader estático (no usa iTime): 1 cuadro, ' + state.W + '×' + state.H +
         '. Usá “Exportar PNG”.';
@@ -1878,6 +1890,13 @@ void main() {
       return;
     }
     webpBtn.disabled = false;
+    if (anim) {
+      info.textContent = 'Spritesheet · “' + anim.name + '”: ' + anim.total + ' cuadros a ' + anim.fps +
+        ' fps (' + anim.dur.toFixed(2) + ' s). Se exporta solo esta animación: ' + frames + ' cuadros · ' +
+        fps + ' fps · ' + state.W + '×' + state.H;
+      syncTimeline();
+      return;
+    }
     info.textContent = 'Resultado: ' + frames + ' cuadros · ' + ((frames * ms) / 1000).toFixed(2) + ' s · ' +
       fps + ' fps (' + ms + ' ms por cuadro) · ' + state.W + '×' + state.H;
     syncTimeline();
@@ -1959,14 +1978,28 @@ void main() {
     tlSyncInputs();
   }
 
+  function imageSize(img) {
+    return [img.naturalWidth || img.width || 0, img.naturalHeight || img.height || 0];
+  }
+
   function loadImageFile(file) {
     if (!file || !/^image\//.test(file.type || '')) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const iw = img.naturalWidth || img.width;
-      const ih = img.naturalHeight || img.height;
+      // Si había un XML esperando su PNG, esta imagen completa el spritesheet.
+      const pending = state.sheetPending;
+      if (pending) {
+        state.sheetPending = null;
+        applySheet(pending.parsed, img, pending.name, file.name);
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const size = imageSize(img);
+      const iw = size[0];
+      const ih = size[1];
       state.image = img;
+      clearSheet();
       $('imageInfo').textContent = file.name + ' — ' + iw + '×' + ih +
         ' · ' + (file.size / 1024).toFixed(0) + ' KB';
       // El lienzo toma el tamaño de la imagen al importarla: es el mismo ajuste
@@ -1989,6 +2022,280 @@ void main() {
       URL.revokeObjectURL(url);
     };
     img.src = url;
+  }
+
+  /* ---- spritesheet de FNF: XML Sparrow + PNG, cuadro por cuadro ---- *
+   * La hoja entera puede medir miles de píxeles. En vez de subirla al lienzo
+   * se recorta el cuadro actual en un canvas del tamaño de la animación: así
+   * el shader y la vista manejan un solo sprite y no toda la hoja.
+   */
+
+  /** Lee los SubTexture del XML (Sparrow v2, el que exporta FNF). */
+  function parseSheetXml(text) {
+    const doc = new DOMParser().parseFromString(String(text), 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) {
+      throw new Error('El XML no se pudo leer: ¿es el atlas Sparrow de FNF?');
+    }
+    let nodes = doc.getElementsByTagName('SubTexture');
+    if (!nodes.length) nodes = doc.getElementsByTagName('subTexture');
+    const num = (el, key, dflt) => {
+      const raw = el.getAttribute(key);
+      const n = raw === null || raw === '' ? NaN : Number(raw);
+      return Number.isFinite(n) ? n : dflt;
+    };
+    const frames = [];
+    for (const el of nodes) {
+      const w = num(el, 'width', 0);
+      const h = num(el, 'height', 0);
+      if (!(w > 0) || !(h > 0)) continue;
+      const trimmed = el.getAttribute('frameX') !== null;
+      frames.push({
+        name: (el.getAttribute('name') || '').trim() || 'cuadro ' + frames.length,
+        x: num(el, 'x', 0),
+        y: num(el, 'y', 0),
+        w: w,
+        h: h,
+        // igual que Flixel: el recorte se apoya en (-frameX, -frameY) del cuadro sin recortar
+        ox: trimmed ? -num(el, 'frameX', 0) : 0,
+        oy: trimmed ? -num(el, 'frameY', 0) : 0,
+        fw: Math.max(1, trimmed ? num(el, 'frameWidth', w) : w),
+        fh: Math.max(1, trimmed ? num(el, 'frameHeight', h) : h)
+      });
+    }
+    if (!frames.length) throw new Error('El XML no tiene cuadros (SubTexture) con tamaño.');
+
+    // Cada animación son los nombres sin el número final: "BF idle dance0000".
+    const anims = [];
+    const byName = new Map();
+    frames.forEach((f, i) => {
+      const m = /^(.*?)(\d+)$/.exec(f.name);
+      const base = (m ? m[1] : f.name).trim() || f.name;
+      let anim = byName.get(base);
+      if (!anim) {
+        anim = { name: base, frames: [] };
+        byName.set(base, anim);
+        anims.push(anim);
+      }
+      anim.frames.push({ frame: i, n: m ? Number(m[2]) : 0, at: i });
+    });
+    for (const a of anims) a.frames.sort((p, q) => p.n - q.n || p.at - q.at);
+    return { frames: frames, anims: anims };
+  }
+
+  /** Tamaño del cuadro para la animación actual: el más grande del grupo. */
+  function sheetCell(s) {
+    let w = 1;
+    let h = 1;
+    for (const item of s.anims[s.anim].frames) {
+      const f = s.frames[item.frame];
+      if (f.fw > w) w = f.fw;
+      if (f.fh > h) h = f.fh;
+    }
+    return [w, h];
+  }
+
+  /** Datos de la animación elegida para exportar como WebP (null si no hay hoja). */
+  function sheetAnimInfo() {
+    const s = state.sheet;
+    if (!s) return null;
+    const anim = s.anims[s.anim];
+    const total = anim.frames.length;
+    const fps = clamp(s.fps || 24, 1, 60);
+    return { name: anim.name, total: total, fps: fps, dur: total / fps };
+  }
+
+  /** Cuadro del spritesheet que toca en el cuadro `i` de la exportación. */
+  function sheetFrameAt(i, fps, anim) {
+    return Math.min(anim.total - 1, Math.floor((i / fps) * anim.fps));
+  }
+
+  function clearSheet() {
+    state.sheet = null;
+    state.sheetPending = null;
+    const panel = $('sheetPanel');
+    if (panel) panel.hidden = true;
+    updateExportInfo();
+  }
+
+  /** Recorta el cuadro actual: es la única imagen que ven el shader y la vista. */
+  function applySheetFrame() {
+    const s = state.sheet;
+    if (!s) return;
+    const f = s.frames[s.anims[s.anim].frames[s.frame].frame];
+    const c = state.frameCanvas || (state.frameCanvas = document.createElement('canvas'));
+    if (c.width !== s.cellW || c.height !== s.cellH) {
+      c.width = s.cellW;
+      c.height = s.cellH;
+    }
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, s.cellW, s.cellH);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(s.image, f.x, f.y, f.w, f.h, f.ox, f.oy, f.w, f.h);
+    state.image = c;
+    refreshImageTexture();
+  }
+
+  function syncSheetUI() {
+    const s = state.sheet;
+    const panel = $('sheetPanel');
+    if (!panel) return;
+    panel.hidden = !s;
+    if (!s) return;
+
+    const sel = $('sheetAnim');
+    if (sel.dataset.key !== s.animsKey) {
+      sel.textContent = '';
+      s.anims.forEach((a, i) => {
+        const o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = a.name + ' · ' + a.frames.length + (a.frames.length === 1 ? ' cuadro' : ' cuadros');
+        sel.appendChild(o);
+      });
+      sel.dataset.key = s.animsKey;
+    }
+    sel.value = String(s.anim);
+
+    const total = s.anims[s.anim].frames.length;
+    const range = $('sheetFrame');
+    range.max = String(Math.max(0, total - 1));
+    range.value = String(s.frame);
+    $('sheetFrameOut').textContent = (s.frame + 1) + ' / ' + total;
+    $('sheetPlay').textContent = s.playing ? 'Pausar' : 'Reproducir';
+  }
+
+  function applySheet(parsed, img, xmlName, pngName) {
+    state.sheetPending = null;
+    const sheet = {
+      image: img,
+      frames: parsed.frames,
+      anims: parsed.anims,
+      animsKey: parsed.anims.map((a) => a.name).join('\n'),
+      anim: 0,
+      frame: 0,
+      fps: clamp(Number($('sheetFps').value) || 24, 1, 60),
+      playing: true,
+      acc: 0,
+      cellW: 1,
+      cellH: 1
+    };
+    state.sheet = sheet;
+    const cell = sheetCell(sheet);
+    sheet.cellW = clamp(cell[0], 16, 2048);
+    sheet.cellH = clamp(cell[1], 16, 2048);
+
+    $('sheetFps').value = String(sheet.fps);
+    applySheetFrame();
+    syncSheetUI();
+    // El lienzo pasa a ser el cuadro, no la hoja entera.
+    setCanvasSize(sheet.cellW, sheet.cellH);
+    refreshImageTexture();
+    updateExportInfo(); // la duración de exportación pasa a ser la de la animación
+
+    const size = imageSize(img);
+    $('imageInfo').textContent = (xmlName || 'spritesheet') + ' — hoja ' + size[0] + '×' + size[1] +
+      (pngName ? ' (' + pngName + ')' : '') + ' · ' + parsed.frames.length + ' cuadros · ' +
+      parsed.anims.length + ' animaciones';
+    checkShaderAlpha();
+    requestRender();
+  }
+
+  function setSheetAnim(index) {
+    const s = state.sheet;
+    if (!s) return;
+    s.anim = clamp(Math.round(index), 0, s.anims.length - 1);
+    s.frame = 0;
+    s.acc = 0;
+    const cell = sheetCell(s);
+    s.cellW = clamp(cell[0], 16, 2048);
+    s.cellH = clamp(cell[1], 16, 2048);
+    applySheetFrame();
+    if (s.cellW !== state.W || s.cellH !== state.H) {
+      state.W = s.cellW;
+      state.H = s.cellH;
+      $('canvasW').value = String(state.W);
+      $('canvasH').value = String(state.H);
+      resizeTargets(); // mantiene el zoom: solo cambia el tamaño del lienzo
+    }
+    syncSheetUI();
+    updateExportInfo();
+    requestRender();
+  }
+
+  function setSheetFrame(index) {
+    const s = state.sheet;
+    if (!s) return;
+    const total = s.anims[s.anim].frames.length;
+    s.frame = clamp(Math.round(index), 0, total - 1);
+    s.acc = 0;
+    applySheetFrame();
+    syncSheetUI();
+    requestRender();
+  }
+
+  /** Avanza la animación del spritesheet con el reloj del bucle. */
+  function sheetTick(dt) {
+    const s = state.sheet;
+    if (!s || !s.playing) return;
+    const total = s.anims[s.anim].frames.length;
+    if (total < 2) return;
+    const step = 1 / clamp(s.fps || 24, 1, 60);
+    s.acc += dt;
+    if (s.acc < step) return;
+    const advance = Math.floor(s.acc / step);
+    s.acc -= advance * step;
+    s.frame = (s.frame + advance) % total;
+    applySheetFrame();
+    syncSheetUI();
+  }
+
+  function readTextFile(file, done) {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result || ''));
+    reader.onerror = () => done('');
+    reader.readAsText(file);
+  }
+
+  /** Carga el XML y, si el PNG viene en el mismo lote, arma la hoja completa. */
+  function loadSheetFiles(files) {
+    const list = Array.from(files || []);
+    const xmlFile = list.filter((f) => /\.xml$/i.test(f.name || '') || /xml/i.test(f.type || ''))[0];
+    const imgFile = list.filter((f) => /^image\//.test(f.type || ''))[0];
+    if (!xmlFile) {
+      $('imageInfo').textContent = 'Elegí el XML del spritesheet (Sparrow, el que usa FNF).';
+      return;
+    }
+    readTextFile(xmlFile, (text) => {
+      let parsed;
+      try {
+        parsed = parseSheetXml(text);
+      } catch (err) {
+        $('imageInfo').textContent = String((err && err.message) || err);
+        return;
+      }
+      if (imgFile) {
+        const url = URL.createObjectURL(imgFile);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          applySheet(parsed, img, xmlFile.name, imgFile.name);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          $('imageInfo').textContent = 'No se pudo abrir el PNG del spritesheet.';
+        };
+        img.src = url;
+        return;
+      }
+      // Sin PNG en este lote: si ya hay una hoja cargada se reusa esa imagen.
+      const loaded = state.sheet ? state.sheet.image : (state.image && state.image.naturalWidth ? state.image : null);
+      if (loaded) {
+        applySheet(parsed, loaded, xmlFile.name, 'imagen ya cargada');
+        return;
+      }
+      state.sheetPending = { parsed: parsed, name: xmlFile.name };
+      $('imageInfo').textContent = xmlFile.name + ' — ' + parsed.frames.length + ' cuadros, ' +
+        parsed.anims.length + ' animaciones. Falta el PNG: cargalo con «Cargar imagen…» o arrastrá XML + PNG juntos.';
+    });
   }
 
   function loadFragFile(file) {
@@ -2250,14 +2557,17 @@ void main() {
     const bar = $('progress');
     const btn = $('exportWebp');
     if (state.exporting) return;
-    if (!state.hasTime) {
+    const anim = sheetAnimInfo();
+    if (!state.hasTime && !anim) {
       status.className = 'status err';
-      status.textContent = 'Este shader no usa iTime, así que no es animado: exportá PNG (1 cuadro).';
+      status.textContent = 'Este shader no usa iTime y no hay spritesheet: no hay nada que animar. Exportá PNG (1 cuadro).';
       return;
     }
 
     const fps = clamp(Number($('expFps').value) || 24, 1, 60);
-    const dur = clamp(Number($('expDur').value) || 2, 0.1, 10);
+    // con un spritesheet la duración es exactamente la de la animación elegida
+    const dur = anim ? anim.dur : clamp(Number($('expDur').value) || 2, 0.1, 10);
+    const prevSheetFrame = anim ? state.sheet.frame : 0;
     const quality = clamp(Math.round(Number($('expQuality').value)), 0, 100);
     const loop = clamp(Math.round(Number($('expLoop').value)) || 0, 0, 65535);
     const count = Math.max(1, Math.round(dur * fps));
@@ -2305,6 +2615,14 @@ void main() {
       });
       for (let i = 0; i < count; i++) {
         const t = (i / fps) * state.speed;
+        if (anim) {
+          // cada cuadro de salida lleva el recorte de la animación que le toca
+          const f = sheetFrameAt(i, fps, anim);
+          if (state.sheet.frame !== f) {
+            state.sheet.frame = f;
+            applySheetFrame();
+          }
+        }
         vec.set(i, {
           duration: Math.round(frameMs),
           data: grabFrame(t),
@@ -2331,15 +2649,27 @@ void main() {
 
       bar.style.width = '100%';
       const blob = new Blob([out], { type: 'image/webp' });
-      download(blob, baseName() + '-' + count + 'f-' + fps + 'fps.webp');
+      const slug = anim
+        ? String(anim.name).trim().replace(/[^\w\-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase()
+        : '';
+      download(blob, (anim ? (slug || 'animacion') : baseName()) + '-' + count + 'f-' + fps + 'fps.webp');
       status.className = 'status ok';
-      status.textContent = 'WebP animado listo — ' + count + ' cuadros · ' + fps + ' fps · ' +
-        dur.toFixed(1) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB';
+      status.textContent = anim
+        ? 'Animación "' + anim.name + '" lista — ' + count + ' cuadros · ' + fps + ' fps · ' +
+          dur.toFixed(2) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB'
+        : 'WebP animado listo — ' + count + ' cuadros · ' + fps + ' fps · ' +
+          dur.toFixed(1) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB';
     } catch (err) {
       bar.style.width = '0%';
       status.className = 'status err';
       status.textContent = 'Error al exportar WebP: ' + (err && err.message ? err.message : err);
     } finally {
+      // la vista vuelve al cuadro que estaba viendo el usuario
+      if (anim && state.sheet) {
+        state.sheet.frame = prevSheetFrame;
+        applySheetFrame();
+        syncSheetUI();
+      }
       state.exporting = false;
       $('exportPng').disabled = false;
       updateExportInfo();
@@ -2877,6 +3207,7 @@ void main() {
     }
 
     if (!state.exporting) {
+      sheetTick(dt);
       present();
       if (now - (state.tlPaint || 0) > 60) {
         state.tlPaint = now;
@@ -2942,8 +3273,34 @@ void main() {
       e.target.value = '';
     });
 
+    $('openSheet').addEventListener('click', () => $('sheetFile').click());
+    $('sheetFile').addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length) loadSheetFiles(e.target.files);
+      e.target.value = '';
+    });
+    $('sheetAnim').addEventListener('change', (e) => setSheetAnim(Number(e.target.value)));
+    $('sheetFrame').addEventListener('input', (e) => {
+      // al elegir un cuadro a mano la animación se queda quieta en ese cuadro
+      if (state.sheet) state.sheet.playing = false;
+      setSheetFrame(Number(e.target.value));
+    });
+    $('sheetFps').addEventListener('change', (e) => {
+      if (!state.sheet) return;
+      state.sheet.fps = clamp(Number(e.target.value) || 24, 1, 60);
+      e.target.value = String(state.sheet.fps);
+      state.sheet.acc = 0;
+      updateExportInfo(); // cambia la duración de la animación exportada
+    });
+    $('sheetPlay').addEventListener('click', () => {
+      if (!state.sheet) return;
+      state.sheet.playing = !state.sheet.playing;
+      state.sheet.acc = 0;
+      syncSheetUI();
+    });
+
     $('clearImage').addEventListener('click', () => {
       state.image = null;
+      clearSheet();
       $('imageInfo').textContent = 'Sin imagen: el lienzo queda transparente y el efecto se aplica solo.';
       refreshImageTexture();
       checkShaderAlpha();
@@ -2968,7 +3325,8 @@ void main() {
         $('imageInfo').textContent = 'Cargá una imagen primero para usar su tamaño.';
         return;
       }
-      setCanvasSize(state.image.naturalWidth, state.image.naturalHeight);
+      const size = imageSize(state.image);
+      setCanvasSize(size[0], size[1]);
     });
 
     $('sizeSquare').addEventListener('click', () => setCanvasSize(512, 512));
@@ -3030,8 +3388,13 @@ void main() {
     window.addEventListener('drop', (e) => {
       e.preventDefault();
       stage.classList.remove('dragover');
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (!f) return;
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (!files.length) return;
+      if (files.some((f) => /\.xml$/i.test(f.name || '') || /xml/i.test(f.type || ''))) {
+        loadSheetFiles(files);
+        return;
+      }
+      const f = files[0];
       if (/^image\//.test(f.type)) loadImageFile(f);
       else loadFragFile(f);
     });
@@ -3095,6 +3458,10 @@ void main() {
     preprocess: preprocess, fixIntFloatMix: fixIntFloatMix, collectTypes: collectTypes, tokenize: tokenize,
     scopeTypes: scopeTypes, collectSignatures: collectSignatures,
     presets: { list: savedPresets, refresh: refreshPresetSelect },
+    sheet: {
+      parse: parseSheetXml, apply: applySheet, setAnim: setSheetAnim, setFrame: setSheetFrame,
+      tick: sheetTick, frameAt: sheetFrameAt, info: sheetAnimInfo
+    },
     loadWebP: loadWebP
   };
 

@@ -15,7 +15,7 @@
     <em>shaders de Friday Night Funkin' (.frag) → PNG y WebP animado</em>
   </div>
   <div class="spacer"></div>
-  <div class="tip">Arrastra un <kbd>.frag</kbd> o una imagen acá · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá el lienzo para mover</div>
+  <div class="tip">Arrastra un <kbd>.frag</kbd>, una imagen o un spritesheet (XML + PNG) acá · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá el lienzo para mover</div>
 </header>
 
 <main class="app">
@@ -132,6 +132,31 @@
           <button type="button" class="ghost small" id="clearImage">Quitar</button>
         </div>
         <div class="hint" id="imageInfo">Sin imagen: el lienzo queda transparente y el efecto se aplica solo.</div>
+        <div class="row">
+          <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG del spritesheet">Cargar spritesheet (XML + PNG)…</button>
+        </div>
+        <div class="hint">
+          Un spritesheet de FNF trae todos los cuadros en una sola imagen enorme. Con su XML el estudio
+          muestra <strong>un cuadro a la vez</strong>: elegís la animación y el lienzo dibuja solo ese recorte,
+          no la hoja entera.
+        </div>
+        <div class="sheet-panel" id="sheetPanel" hidden>
+          <div class="field">
+            <label for="sheetAnim">Animación</label>
+            <select id="sheetAnim"></select>
+          </div>
+          <div class="field">
+            <label for="sheetFrame">Cuadro <span class="val" id="sheetFrameOut">1 / 1</span></label>
+            <input type="range" id="sheetFrame" min="0" max="0" step="1" value="0" />
+          </div>
+          <div class="row">
+            <button type="button" class="ghost small" id="sheetPlay">Pausar</button>
+            <div class="field grow" style="max-width: 110px;">
+              <label for="sheetFps">FPS</label>
+              <input type="number" id="sheetFps" min="1" max="60" step="1" value="24" />
+            </div>
+          </div>
+        </div>
         <div class="field">
           <label for="imgBlend">Mezcla de la imagen</label>
           <select id="imgBlend">
@@ -316,6 +341,7 @@
 
 <input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />
 <input type="file" id="imageFile" accept="image/*" hidden />
+<input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,image/*" multiple hidden />
 
 <script src="app.js" defer></script>
 </body>

@@ -197,6 +197,16 @@ section.card > h2 .n { color: var(--border-hover); margin-right: 6px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+/* controles del spritesheet (animación / cuadro / fps) */
+.sheet-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.sheet-panel[hidden] { display: none; }
 .field.grow { flex: 1; }
 
 /* controles */
