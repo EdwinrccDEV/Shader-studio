@@ -15,7 +15,7 @@
     <em>shaders de Friday Night Funkin' (.frag) → PNG y WebP animado</em>
   </div>
   <div class="spacer"></div>
-  <div class="tip">Arrastra un <kbd>.frag</kbd> o una imagen acá · <kbd>espacio</kbd> play/pausa</div>
+  <div class="tip">Arrastra un <kbd>.frag</kbd> o una imagen acá · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá el lienzo para mover</div>
 </header>
 
 <main class="app">
@@ -24,6 +24,13 @@
   <div class="stage-col">
     <div class="stage" id="stage">
       <canvas id="view" width="512" height="512"></canvas>
+      <div class="stage-tools" role="group" aria-label="Vista del lienzo">
+        <button type="button" class="tool" id="zoomOut" title="Alejar el lienzo" aria-label="Alejar">−</button>
+        <button type="button" class="tool zoomval" id="zoomVal" title="Volver al 100 % y centrar">100 %</button>
+        <button type="button" class="tool" id="zoomIn" title="Acercar el lienzo" aria-label="Acercar">+</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" class="tool" id="themeBtn" title="Pasar a modo claro" aria-label="Cambiar tema">☀</button>
+      </div>
       <div class="stage-empty" id="stageEmpty">
         <div>
           <strong>Sin lienzo todavía</strong><br />

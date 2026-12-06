@@ -2489,15 +2489,16 @@ void main() {
     const W = cv.width;
     const H = cv.height;
     const names = tlTrackNames();
+    const C = themeColors();
 
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#161616';
+    ctx.fillStyle = C.tlBg;
     ctx.fillRect(0, 0, W, H);
 
     // una línea por cuadro (si el zoom es muy chico, cada N cuadros)
     const step = px >= 5 ? 1 : Math.ceil(5 / px);
     ctx.lineWidth = 1;
-    ctx.strokeStyle = '#232323';
+    ctx.strokeStyle = C.tlGrid;
     ctx.beginPath();
     for (let f = 0; f <= frames; f += step) {
       const x = Math.round(f * px) + 0.5;
@@ -2507,7 +2508,7 @@ void main() {
     ctx.stroke();
 
     // marquitas de cuadro dentro de la regla
-    ctx.strokeStyle = '#3a3a3a';
+    ctx.strokeStyle = C.tlTick;
     ctx.beginPath();
     for (let f = 0; f <= frames; f += step) {
       const x = Math.round(f * px) + 0.5;
@@ -2521,19 +2522,19 @@ void main() {
     ctx.textBaseline = 'top';
     for (let s = 0; s * fps <= frames; s++) {
       const x = Math.round(s * fps * px) + 0.5;
-      ctx.strokeStyle = '#3f3f3f';
+      ctx.strokeStyle = C.tlSecond;
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, H);
       ctx.stroke();
-      ctx.fillStyle = '#8a8a8a';
+      ctx.fillStyle = C.label;
       ctx.fillText(s + 's', x + 3, 4);
     }
 
     // pistas: una fila por parámetro animado
     names.forEach((n, i) => {
       const y = TL_RULER + i * TL_ROW + Math.round(TL_ROW / 2);
-      ctx.strokeStyle = '#2a2a2a';
+      ctx.strokeStyle = C.tlLine;
       ctx.beginPath();
       ctx.moveTo(0, y + 0.5);
       ctx.lineTo(W, y + 0.5);
@@ -2549,7 +2550,7 @@ void main() {
         ctx.lineTo(x, y + 5);
         ctx.lineTo(x - 5, y);
         ctx.closePath();
-        ctx.fillStyle = sel ? '#ffffff' : '#9a9a9a';
+        ctx.fillStyle = sel ? C.tlKeySel : C.tlKey;
         ctx.fill();
       }
     });
@@ -2557,12 +2558,12 @@ void main() {
     // cursor de tiempo
     const hx = state.time * fps * px;
     if (hx >= 0 && hx <= W) {
-      ctx.strokeStyle = '#d6d6d6';
+      ctx.strokeStyle = C.tlCursor;
       ctx.beginPath();
       ctx.moveTo(Math.round(hx) + 0.5, 0);
       ctx.lineTo(Math.round(hx) + 0.5, H);
       ctx.stroke();
-      ctx.fillStyle = '#d6d6d6';
+      ctx.fillStyle = C.tlCursor;
       ctx.beginPath();
       ctx.moveTo(hx - 5, 0);
       ctx.lineTo(hx + 5, 0);
@@ -2655,6 +2656,140 @@ void main() {
       tlZoomTo(Math.floor((sc.clientWidth - 8) / tlFrames()), false);
     });
     $('tlDelKey').addEventListener('click', tlDeleteSelected);
+  }
+
+  /* ================================================================ *
+   * 9b. Vista del lienzo: mover, zoom y tema claro/oscuro
+   * ================================================================ */
+  const VIEW_MIN = 0.1;
+  const VIEW_MAX = 24;
+  const THEME_KEY = 'shaderStudio.theme';
+  const viewport = { scale: 1, x: 0, y: 0 };
+  let themeCache = null;
+
+  /** Colores del tema para lo que se dibuja en canvas (la timeline). */
+  function themeColors() {
+    if (themeCache) return themeCache;
+    const cs = getComputedStyle(document.documentElement);
+    const get = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
+    themeCache = {
+      tlBg: get('--tl-bg', '#161616'),
+      tlGrid: get('--tl-grid', '#232323'),
+      tlTick: get('--tl-tick', '#3a3a3a'),
+      tlSecond: get('--tl-second', '#3f3f3f'),
+      tlLine: get('--tl-line', '#2a2a2a'),
+      tlKey: get('--tl-key', '#9a9a9a'),
+      tlKeySel: get('--tl-key-sel', '#ffffff'),
+      tlCursor: get('--tl-cursor', '#d6d6d6'),
+      label: get('--muted', '#8a8a8a')
+    };
+    return themeCache;
+  }
+
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  }
+
+  function applyTheme(theme, save) {
+    const light = theme === 'light';
+    if (light) document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+    themeCache = null;
+    const btn = $('themeBtn');
+    if (btn) {
+      btn.textContent = light ? '☾' : '☀';
+      btn.title = light ? 'Pasar a modo oscuro' : 'Pasar a modo claro';
+    }
+    drawTimeline();
+    if (save) {
+      try { window.localStorage.setItem(THEME_KEY, light ? 'light' : 'dark'); } catch (e) { /* localStorage bloqueado */ }
+    }
+  }
+
+  function savedTheme() {
+    try {
+      const v = window.localStorage.getItem(THEME_KEY);
+      if (v === 'light' || v === 'dark') return v;
+    } catch (e) { /* localStorage bloqueado */ }
+    return 'dark';
+  }
+
+  /** Aplica zoom y desplazamiento al canvas visible (no toca los píxeles ni la exportación). */
+  function applyView() {
+    const cv = $('view');
+    if (!cv) return;
+    cv.style.transform = 'translate(' + viewport.x.toFixed(1) + 'px, ' + viewport.y.toFixed(1) + 'px) scale(' +
+      viewport.scale.toFixed(4) + ')';
+    const out = $('zoomVal');
+    if (out) out.textContent = Math.round(viewport.scale * 100) + ' %';
+  }
+
+  /** Cambia el zoom dejando quieto el punto del lienzo que está bajo el cursor. */
+  function setViewZoom(next, clientX, clientY) {
+    const s = clamp(next, VIEW_MIN, VIEW_MAX);
+    if (Math.abs(s - viewport.scale) < 1e-6) return;
+    const r = $('view').getBoundingClientRect();
+    const k = 1 - s / viewport.scale;
+    viewport.x += (clientX - (r.left + r.width / 2)) * k;
+    viewport.y += (clientY - (r.top + r.height / 2)) * k;
+    viewport.scale = s;
+    applyView();
+  }
+
+  function resetView() {
+    viewport.scale = 1;
+    viewport.x = 0;
+    viewport.y = 0;
+    applyView();
+  }
+
+  function zoomStep(factor) {
+    const r = $('stage').getBoundingClientRect();
+    setViewZoom(viewport.scale * factor, r.left + r.width / 2, r.top + r.height / 2);
+  }
+
+  function wireView() {
+    const stage = $('stage');
+    const cv = $('view');
+
+    // rueda = zoom alrededor del cursor
+    stage.addEventListener('wheel', (e) => {
+      if (e.target.closest && e.target.closest('.stage-tools')) return;
+      e.preventDefault();
+      const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      setViewZoom(viewport.scale * Math.exp(-d * 0.0015), e.clientX, e.clientY);
+    }, { passive: false });
+
+    // arrastrar con el mouse = mover
+    let drag = null;
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.button !== 1) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: viewport.x, oy: viewport.y };
+      cv.classList.add('dragging');
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* eventos sintéticos */ }
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      viewport.x = drag.ox + (e.clientX - drag.x);
+      viewport.y = drag.oy + (e.clientY - drag.y);
+      applyView();
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      drag = null;
+      cv.classList.remove('dragging');
+      try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* ya liberado */ }
+    };
+    cv.addEventListener('pointerup', endDrag);
+    cv.addEventListener('pointercancel', endDrag);
+
+    $('zoomIn').addEventListener('click', () => zoomStep(1.25));
+    $('zoomOut').addEventListener('click', () => zoomStep(1 / 1.25));
+    $('zoomVal').addEventListener('click', resetView);
+    $('themeBtn').addEventListener('click', () => applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true));
+
+    applyView();
   }
 
   /* ================================================================ *
@@ -2878,6 +3013,8 @@ void main() {
     }
     wireEvents();
     wireTimeline();
+    wireView();
+    applyTheme(savedTheme(), false);
     syncOutputUI();
     $('imgBlend').value = state.imageBlend;
     refreshPresetSelect('fire');
