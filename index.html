@@ -15,7 +15,7 @@
     <em>shaders de Friday Night Funkin' (.frag) → PNG y WebP animado</em>
   </div>
   <div class="spacer"></div>
-  <div class="tip">Arrastra un <kbd>.frag</kbd>, una imagen o un spritesheet (XML + PNG) acá · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá el lienzo para mover</div>
+  <div class="tip">Arrastrá <kbd>.frag</kbd>, imagen o spritesheet (XML + PNG) · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá para mover</div>
 </header>
 
 <main class="app">
@@ -34,8 +34,8 @@
       <div class="stage-empty" id="stageEmpty">
         <div>
           <strong>Sin lienzo todavía</strong><br />
-          Cargá un <code>.frag</code> o una imagen para empezar.<br />
-          Los ejemplos <em>Fuego</em> y <em>Glitch</em> ya vienen cargados.
+          Cargá un <code>.frag</code> o una imagen.<br />
+          Ejemplos listos: <em>Fuego</em> y <em>Glitch</em>.
         </div>
       </div>
     </div>
@@ -102,7 +102,7 @@
           <button type="button" class="ghost small" id="deletePreset" disabled>Borrar preset guardado</button>
         </div>
 
-        <div class="hint" id="presetInfo">Los presets propios se guardan en este navegador (localStorage), no en el proyecto.</div>
+        <div class="hint" id="presetInfo">Los presets se guardan en este navegador, no en el proyecto.</div>
 
         <div class="field">
           <label for="fragSource">Código del shader</label>
@@ -131,14 +131,12 @@
           <button type="button" id="openImage">Cargar imagen…</button>
           <button type="button" class="ghost small" id="clearImage">Quitar</button>
         </div>
-        <div class="hint" id="imageInfo">Sin imagen: el lienzo queda transparente y el efecto se aplica solo.</div>
+        <div class="hint" id="imageInfo">Sin imagen: el efecto se aplica solo sobre el fondo.</div>
         <div class="row">
           <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG del spritesheet">Cargar spritesheet (XML + PNG)…</button>
         </div>
         <div class="hint">
-          Un spritesheet de FNF trae todos los cuadros en una sola imagen enorme. Con su XML el estudio
-          muestra <strong>un cuadro a la vez</strong>: elegís la animación y el lienzo dibuja solo ese recorte,
-          no la hoja entera.
+          Con el XML se muestra <strong>un cuadro a la vez</strong>: el lienzo dibuja solo el recorte elegido.
         </div>
         <div class="sheet-panel" id="sheetPanel" hidden>
           <div class="field">
@@ -156,6 +154,7 @@
               <input type="number" id="sheetFps" min="1" max="60" step="1" value="24" />
             </div>
           </div>
+          <div class="hint warn">⚠ El WebP exporta <b>solo la animación elegida</b>, no la hoja ni las demás.</div>
         </div>
         <div class="field">
           <label for="imgBlend">Mezcla de la imagen</label>
@@ -173,13 +172,12 @@
           </select>
         </div>
         <div class="hint" id="imgBlendHint">
-          <strong>Quitar fondo negro</strong> vuelve transparente lo oscuro y deja la imagen recortada
-          (sirve para niebla blanca sobre negro). <strong>Pantalla</strong> y <strong>Añadir</strong> también
-          borran el negro al mezclar. Los demás modos se mezclan con el fondo sólido del panel 5.
+          <strong>Quitar fondo negro</strong> deja transparente lo oscuro; <strong>Pantalla</strong> y
+          <strong>Añadir</strong> también. Los demás usan el fondo del panel 5.
         </div>
         <div class="hint">
-          Los shaders que leen <code>bitmap</code> / <code>iChannel0</code> (como <em>Glitch</em>) necesitan una imagen.
-          Si no la usan (como <em>Fuego</em>) podés exportar el efecto solo, con transparencia.
+          Los que leen <code>bitmap</code> (como <em>Glitch</em>) necesitan imagen; los demás
+          (como <em>Fuego</em>) van solos.
         </div>
       </div>
     </section>
@@ -274,7 +272,7 @@
         </div>
         <div class="hint" id="alphaWarning"></div>
         <div class="hint" id="outputHint">
-          Para <em>Fuego</em>: fondo <strong>transparente</strong> + alfa <strong>desde el brillo</strong> deja la llama recortada.
+          <em>Fuego</em>: fondo <strong>transparente</strong> + alfa <strong>desde el brillo</strong>.
         </div>
       </div>
     </section>
@@ -334,9 +332,8 @@
 
 <footer class="foot">
   Los <code>.frag</code> se compilan tal cual vienen de Flixel/OpenFL: <code>#pragma header</code>,
-  <code>openfl_TextureCoordv</code>, <code>openfl_TextureSize</code>, <code>flixel_texture2D</code>,
-  <code>iTime</code> y <code>bitmap</code> se resuelven automáticamente.
-  Todo se procesa localmente: la imagen nunca sale de tu equipo.
+  <code>openfl_TextureCoordv</code>, <code>flixel_texture2D</code>, <code>iTime</code> y
+  <code>bitmap</code> se resuelven solos. Todo se procesa localmente.
 </footer>
 
 <input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />

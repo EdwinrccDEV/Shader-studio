@@ -1891,9 +1891,9 @@ void main() {
     }
     webpBtn.disabled = false;
     if (anim) {
-      info.textContent = 'Spritesheet · “' + anim.name + '”: ' + anim.total + ' cuadros a ' + anim.fps +
-        ' fps (' + anim.dur.toFixed(2) + ' s). Se exporta solo esta animación: ' + frames + ' cuadros · ' +
-        fps + ' fps · ' + state.W + '×' + state.H;
+      info.textContent = 'Animación “' + anim.name + '” · ' + anim.total + ' cuadros a ' + anim.fps +
+        ' fps (' + anim.dur.toFixed(2) + ' s) · salida ' + frames + ' cuadros a ' + fps + ' fps · ' +
+        state.W + '×' + state.H;
       syncTimeline();
       return;
     }
@@ -2261,7 +2261,7 @@ void main() {
     const xmlFile = list.filter((f) => /\.xml$/i.test(f.name || '') || /xml/i.test(f.type || ''))[0];
     const imgFile = list.filter((f) => /^image\//.test(f.type || ''))[0];
     if (!xmlFile) {
-      $('imageInfo').textContent = 'Elegí el XML del spritesheet (Sparrow, el que usa FNF).';
+      $('imageInfo').textContent = 'Elegí el XML del spritesheet (Sparrow).';
       return;
     }
     readTextFile(xmlFile, (text) => {
@@ -2289,12 +2289,12 @@ void main() {
       // Sin PNG en este lote: si ya hay una hoja cargada se reusa esa imagen.
       const loaded = state.sheet ? state.sheet.image : (state.image && state.image.naturalWidth ? state.image : null);
       if (loaded) {
-        applySheet(parsed, loaded, xmlFile.name, 'imagen ya cargada');
+        applySheet(parsed, loaded, xmlFile.name, '');
         return;
       }
       state.sheetPending = { parsed: parsed, name: xmlFile.name };
       $('imageInfo').textContent = xmlFile.name + ' — ' + parsed.frames.length + ' cuadros, ' +
-        parsed.anims.length + ' animaciones. Falta el PNG: cargalo con «Cargar imagen…» o arrastrá XML + PNG juntos.';
+        parsed.anims.length + ' animaciones. Falta el PNG: cargalo o arrastrá XML + PNG juntos.';
     });
   }
 
@@ -2560,7 +2560,7 @@ void main() {
     const anim = sheetAnimInfo();
     if (!state.hasTime && !anim) {
       status.className = 'status err';
-      status.textContent = 'Este shader no usa iTime y no hay spritesheet: no hay nada que animar. Exportá PNG (1 cuadro).';
+      status.textContent = 'Shader estático y sin spritesheet: exportá PNG.';
       return;
     }
 
@@ -2952,8 +2952,8 @@ void main() {
     $('tlFrame').textContent = String(Math.round(state.time * fps));
     $('tlFrames').textContent = String(frames);
     $('tlHint').textContent = names.length
-      ? 'Arrastrá los ◆ para moverlos · clic en la regla o en una pista para mover el tiempo · × quita la animación de ese parámetro. El largo es la duración de exportación.'
-      : 'Elegí un tiempo, ajustá un parámetro del panel 4 y tocá ◆ para fijarlo ahí. El largo de la timeline es la duración de exportación (panel 6).';
+      ? 'Arrastrá los ◆ para moverlos · clic para mover el tiempo · × quita la animación. El largo es la duración de exportación.'
+      : 'Elegí un tiempo, ajustá un parámetro del panel 4 y tocá ◆. El largo = duración de exportación (panel 6).';
   }
 
   function tlTrackAt(y) {

@@ -209,6 +209,16 @@ section.card > h2 .n { color: var(--border-hover); margin-right: 6px; }
 .sheet-panel[hidden] { display: none; }
 .field.grow { flex: 1; }
 
+/* aviso que conviene leer antes de exportar (solo visible con spritesheet) */
+.hint.warn {
+  padding: 6px 8px;
+  border-left: 2px solid var(--faint);
+  background: var(--control);
+  color: var(--fg);
+  font-size: 12px;
+}
+.hint.warn b { color: var(--faint); font-weight: 600; }
+
 /* controles */
 input, select, button, textarea {
   font: inherit;
