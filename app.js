@@ -3486,6 +3486,29 @@ void main() {
   /* ================================================================ *
    * 12. Arranque
    * ================================================================ */
+
+  /* Aviso al cerrar: el proyecto vive solo en esta pestaña, nada se guarda solo.
+     Controles de vista (tiempo, zoom, nombre del preset) no disparan el aviso. */
+  const UNLOAD_IGNORE = /^(presetName|tlZoom|time|speed|sheetFrame|fragFile|imageFile|sheetFile)$/;
+  let dirty = false;
+
+  function guardUnload() {
+    const mark = (e) => {
+      const t = e.target;
+      if (t && t.id && UNLOAD_IGNORE.test(t.id)) return;
+      dirty = true;
+    };
+    document.addEventListener('input', mark, true);
+    document.addEventListener('change', mark, true);
+    document.addEventListener('drop', mark, true);
+    window.addEventListener('beforeunload', (e) => {
+      if (!dirty) return undefined;
+      e.preventDefault();
+      e.returnValue = 'Hay cambios sin guardar en Shader Studio.';
+      return e.returnValue;
+    });
+  }
+
   function init() {
     try {
       initGL();
@@ -3498,6 +3521,7 @@ void main() {
     wireTimeline();
     wireView();
     applyTheme(savedTheme(), false);
+    guardUnload();
     $('fragSource').addEventListener('input', renderFragHighlight);
     $('fragSource').addEventListener('scroll', syncFragScroll);
     syncOutputUI();
