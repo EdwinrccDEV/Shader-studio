@@ -2,16 +2,16 @@
 :root {
   color-scheme: dark;
   --bg: #121212;
-  --fg: #d6d6d6;
-  --muted: #8a8a8a;
-  --faint: #777;
-  --dim: #5a5a5a;
-  --dim-2: #666;
+  --fg: #e6e6e6;
+  --muted: #b0b0b0;
+  --faint: #8c8c8c;
+  --dim: #8c8c8c;
+  --dim-2: #808080;
   --line: #2a2a2a;
   --border: #333;
-  --border-hover: #555;
+  --border-hover: #6a6a6a;
   --control: #1b1b1b;
-  --code: #a8a8a8;
+  --code: #cfcfcf;
   --track: #222;
   --overlay: rgba(18, 18, 18, 0.82);
   --checker-a: #1e1e1e;
@@ -24,24 +24,32 @@
   --tl-tick: #3a3a3a;
   --tl-second: #3f3f3f;
   --tl-line: #2a2a2a;
-  --tl-key: #9a9a9a;
+  --tl-key: #b0b0b0;
   --tl-key-sel: #ffffff;
   --tl-cursor: #d6d6d6;
+  --hl-c: #8b9a8b;
+  --hl-p: #d3a86a;
+  --hl-k: #a9b8f0;
+  --hl-t: #71c9c0;
+  --hl-b: #d8b072;
+  --hl-n: #e0a08c;
+  --hl-s: #a9c98a;
+  --hl-o: #9aa0a6;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
   --bg: #f4f4f1;
   --fg: #20201e;
-  --muted: #6b6b66;
-  --faint: #8a8a84;
-  --dim: #a3a39d;
-  --dim-2: #7a7a74;
+  --muted: #4a4a46;
+  --faint: #6a6a64;
+  --dim: #6e6e68;
+  --dim-2: #57574f;
   --line: #dcdcd6;
   --border: #c9c9c2;
-  --border-hover: #9c9c95;
+  --border-hover: #83837c;
   --control: #ffffff;
-  --code: #4a4a46;
+  --code: #33332e;
   --track: #e4e4de;
   --overlay: rgba(255, 255, 255, 0.85);
   --checker-a: #ffffff;
@@ -54,9 +62,17 @@
   --tl-tick: #d2d2cb;
   --tl-second: #c6c6be;
   --tl-line: #e6e6e0;
-  --tl-key: #6b6b66;
+  --tl-key: #4a4a46;
   --tl-key-sel: #20201e;
   --tl-cursor: #20201e;
+  --hl-c: #576459;
+  --hl-p: #8a5a12;
+  --hl-k: #2f4bb0;
+  --hl-t: #106e6a;
+  --hl-b: #8a5610;
+  --hl-n: #a13a20;
+  --hl-s: #3d6618;
+  --hl-o: #4a4a46;
 }
 
 * { box-sizing: border-box; }
@@ -243,6 +259,47 @@ textarea {
   white-space: pre;
   overflow: auto;
 }
+
+/* editor con resaltado: el <pre> de abajo pinta el color, el textarea sólo el cursor */
+.editor { position: relative; }
+.editor > textarea {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: transparent;
+  caret-color: var(--fg);
+  tab-size: 4;
+}
+.editor > textarea::selection { background: rgba(120, 140, 220, 0.35); }
+.editor > pre.hl {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--fg);
+  font: 12px/1.45 ui-monospace, monospace;
+  white-space: pre;
+  tab-size: 4;
+}
+
+/* tokens del GLSL (los colores vienen de --hl-* de cada tema) */
+.hl-c { color: var(--hl-c); }
+.hl-p { color: var(--hl-p); }
+.hl-k { color: var(--hl-k); }
+.hl-t { color: var(--hl-t); }
+.hl-b { color: var(--hl-b); }
+.hl-n { color: var(--hl-n); }
+.hl-s { color: var(--hl-s); }
+.hl-o { color: var(--hl-o); }
 
 .val { color: var(--muted); font: 11px ui-monospace, monospace; }
 .check { display: flex; align-items: center; gap: 6px; justify-self: end; }

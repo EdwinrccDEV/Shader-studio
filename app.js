@@ -1614,6 +1614,59 @@ void main() {
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   }
 
+  /* ---- resaltado del editor GLSL: un <pre> debajo del textarea ---- */
+  const HL_TOKENS = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(#[^\n]*)|("(?:\\.|[^"\\])*")|(\b(?:0[xX][0-9a-fA-F]+|\d*\.?\d+(?:[eE][+-]?\d+)?)\b)|([A-Za-z_]\w*)|([{}()\[\];,.=+\-*\/%<>!&|^~?:]+)/g;
+  const HL_KEYWORDS = /^(?:if|else|for|while|do|return|break|continue|discard|struct|uniform|varying|attribute|const|in|out|inout|precision|highp|mediump|lowp|true|false|define)$/;
+  const HL_TYPES = /^(?:void|bool|int|uint|float|double|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234]|mat[234]x[234]|sampler2D|samplerCube|sampler3D)$/;
+  const HL_BUILTINS = /^(?:gl_[A-Za-z_]\w*|i[A-Z][A-Za-z0-9_]*|bitmap|flixel_texture2D|openfl_[A-Za-z_]\w*|texture2D|texture|mix|clamp|smoothstep|step|length|normalize|distance|dot|cross|reflect|refract|pow|exp|exp2|log|log2|sqrt|inversesqrt|abs|sign|floor|ceil|fract|mod|min|max|sin|cos|tan|asin|acos|atan|radians|degrees|dFdx|dFdy|fwidth|noise)$/;
+
+  function hlEscape(s) {
+    return s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+  }
+
+  /** GLSL → HTML con clases hl-* (cada token en su span). */
+  function highlightGlsl(src) {
+    const text = String(src || '');
+    let out = '';
+    let last = 0;
+    let m;
+    HL_TOKENS.lastIndex = 0;
+    while ((m = HL_TOKENS.exec(text))) {
+      if (m.index > last) out += hlEscape(text.slice(last, m.index));
+      let cls = '';
+      if (m[1]) cls = 'hl-c';
+      else if (m[2]) cls = 'hl-p';
+      else if (m[3]) cls = 'hl-s';
+      else if (m[4]) cls = 'hl-n';
+      else if (m[5]) {
+        cls = HL_KEYWORDS.test(m[5]) ? 'hl-k'
+          : HL_TYPES.test(m[5]) ? 'hl-t'
+          : HL_BUILTINS.test(m[5]) ? 'hl-b' : '';
+      } else cls = 'hl-o';
+      out += cls ? '<span class="' + cls + '">' + hlEscape(m[0]) + '</span>' : hlEscape(m[0]);
+      last = m.index + m[0].length;
+    }
+    out += hlEscape(text.slice(last));
+    return out + '\n'; // línea extra: el <pre> queda tan alto como el textarea
+  }
+
+  function syncFragScroll() {
+    const ta = $('fragSource');
+    const out = $('fragHighlight');
+    if (!ta || !out) return;
+    out.scrollTop = ta.scrollTop;
+    out.scrollLeft = ta.scrollLeft;
+  }
+
+  /** Repinta el resaltado del editor y mantiene el scroll alineado. */
+  function renderFragHighlight() {
+    const ta = $('fragSource');
+    const out = $('fragHighlight');
+    if (!ta || !out) return;
+    out.innerHTML = highlightGlsl(ta.value);
+    syncFragScroll();
+  }
+
   /* ================================================================ *
    * 6. Carga de shader
    * ================================================================ */
@@ -1666,7 +1719,8 @@ void main() {
         }
       }
 
-      $('glslOut').textContent = glsl;
+      $('glslOut').innerHTML = highlightGlsl(glsl);
+      renderFragHighlight();
       $('statsShader').textContent = state.shaderLabel;
       $('stageEmpty').style.display = 'none';
       // si el shader no usa iTime la salida es estática: no hay nada que animar
@@ -1697,7 +1751,8 @@ void main() {
     } catch (err) {
       status.className = 'status err';
       status.textContent = String(err && err.message ? err.message : err);
-      $('glslOut').textContent = glsl || '';
+      $('glslOut').innerHTML = highlightGlsl(glsl || '');
+      renderFragHighlight();
       $('statsShader').textContent = state.shaderLabel + ' (error)';
     }
   }
@@ -3443,6 +3498,8 @@ void main() {
     wireTimeline();
     wireView();
     applyTheme(savedTheme(), false);
+    $('fragSource').addEventListener('input', renderFragHighlight);
+    $('fragSource').addEventListener('scroll', syncFragScroll);
     syncOutputUI();
     $('imgBlend').value = state.imageBlend;
     refreshPresetSelect('fire');
@@ -3456,6 +3513,7 @@ void main() {
     state: state, grabFrame: grabFrame, exportWebp: exportWebp, applyShader: applyShader,
     timeline: { setKey: tlSetKey, sample: tlSample, sync: syncTimeline, draw: drawTimeline },
     preprocess: preprocess, fixIntFloatMix: fixIntFloatMix, collectTypes: collectTypes, tokenize: tokenize,
+    highlightGlsl: highlightGlsl,
     scopeTypes: scopeTypes, collectSignatures: collectSignatures,
     presets: { list: savedPresets, refresh: refreshPresetSelect },
     sheet: {
