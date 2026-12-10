@@ -1576,6 +1576,17 @@ void main() {
   }
 
   /**
+   * Tiempo del cuadro que se va a exportar: la vista avanza en pasos de 1/FPS,
+   * igual que el WebP. Así lo que se ve es lo que sale en el archivo.
+   */
+  function previewTime() {
+    if (!state.hasTime) return state.time;
+    const fps = expFps();
+    const sp = state.speed > 0 ? state.speed : 1;
+    return (Math.floor((state.time * fps) / sp) * sp) / fps;
+  }
+
+  /**
    * Muestra en la vista exactamente los píxeles que se exportarían.
    * El canvas visible se pinta al tamaño que ocupa en pantalla (× zoom × dpr):
    * así no se deja un bitmap gigante para que el navegador lo reduzca y, al
@@ -1586,7 +1597,7 @@ void main() {
     if (!state.viewImage || state.viewImage.width !== state.W || state.viewImage.height !== state.H) {
       state.viewImage = state.view2d.createImageData(state.W, state.H);
     }
-    readPixelsFlipped(state.time, state.viewImage.data);
+    readPixelsFlipped(previewTime(), state.viewImage.data);
 
     const full = viewStage();
     full.ctx.putImageData(state.viewImage, 0, 0);
@@ -1913,29 +1924,37 @@ void main() {
     setStatsTime(state.time.toFixed(2));
   }
 
+  /** FPS del panel 6 (entero, 1..60). */
+  function expFps() { return clamp(Math.round(Number($('expFps').value) || 24), 1, 60); }
+
+  /** Cantidad de cuadros del WebP tal como la pide el usuario. */
+  function expFrames() { return clamp(Math.round(Number($('expFrames').value) || 1), 1, 999); }
+
+  /** Duración resultante: cuadros / FPS. El usuario nunca escribe segundos. */
+  function expDur() { return expFrames() / expFps(); }
+
   /** Resumen de duración y cuadros de lo que se va a exportar. */
   function updateExportInfo() {
     const info = $('exportInfo');
     const webpBtn = $('exportWebp');
-    const fps = clamp(Math.round(Number($('expFps').value) || 24), 1, 60);
+    const fps = expFps();
+    const frames = expFrames();
+    const dur = frames / fps;
+    const ms = Math.round(1000 / fps);
     const anim = sheetAnimInfo();
 
-    // con un spritesheet la duración la manda la animación elegida
-    if (anim) {
-      $('expDur').value = anim.dur.toFixed(2);
-      $('expDur').disabled = true;
-    } else {
-      $('expDur').disabled = !state.hasTime;
+    // el ZIP sólo existe si hay spritesheet: exporta todas sus animaciones
+    const zipRow = $('zipRow');
+    if (zipRow) {
+      zipRow.hidden = !anim;
+      $('exportZip').disabled = !anim || state.exporting;
     }
-    const dur = anim ? anim.dur : clamp(Number($('expDur').value) || 1, 0.1, 10);
-    const frames = Math.max(1, Math.round(dur * fps));
-    const ms = Math.round(1000 / fps);
 
-    // el tiempo de la vista vive dentro de la animación que se exporta
+    // el tiempo de la vista vive dentro de lo que se exporta
     $('time').max = String(dur);
     if (state.time > dur) state.time = dur;
 
-    ['expFps', 'expLoop', 'expQuality'].forEach((id) => { $(id).disabled = !(state.hasTime || anim); });
+    ['expFps', 'expFrames'].forEach((id) => { $(id).disabled = !(state.hasTime || anim); });
 
     if (!state.hasTime && !anim) {
       webpBtn.disabled = true;
@@ -1944,15 +1963,15 @@ void main() {
       syncTimeline();
       return;
     }
-    webpBtn.disabled = false;
+    webpBtn.disabled = !!state.exporting;
     if (anim) {
       info.textContent = 'Animación “' + anim.name + '” · ' + anim.total + ' cuadros a ' + anim.fps +
-        ' fps (' + anim.dur.toFixed(2) + ' s) · salida ' + frames + ' cuadros a ' + fps + ' fps · ' +
+        ' fps · salida ' + frames + ' cuadros a ' + fps + ' fps (' + dur.toFixed(2) + ' s) · ' +
         state.W + '×' + state.H;
       syncTimeline();
       return;
     }
-    info.textContent = 'Resultado: ' + frames + ' cuadros · ' + ((frames * ms) / 1000).toFixed(2) + ' s · ' +
+    info.textContent = 'Resultado: ' + frames + ' cuadros · ' + dur.toFixed(2) + ' s · ' +
       fps + ' fps (' + ms + ' ms por cuadro) · ' + state.W + '×' + state.H;
     syncTimeline();
   }
@@ -2155,13 +2174,20 @@ void main() {
     if (!s) return null;
     const anim = s.anims[s.anim];
     const total = anim.frames.length;
-    const fps = clamp(s.fps || 24, 1, 60);
+    const fps = expFps();
     return { name: anim.name, total: total, fps: fps, dur: total / fps };
   }
 
   /** Cuadro del spritesheet que toca en el cuadro `i` de la exportación. */
   function sheetFrameAt(i, fps, anim) {
     return Math.min(anim.total - 1, Math.floor((i / fps) * anim.fps));
+  }
+
+  /** El panel 6 arranca con los cuadros reales de la animación elegida. */
+  function syncExportToSheet() {
+    const s = state.sheet;
+    if (!s) return;
+    $('expFrames').value = String(s.anims[s.anim].frames.length);
   }
 
   function clearSheet() {
@@ -2222,12 +2248,12 @@ void main() {
     state.sheetPending = null;
     const sheet = {
       image: img,
+      name: xmlName || 'spritesheet',
       frames: parsed.frames,
       anims: parsed.anims,
       animsKey: parsed.anims.map((a) => a.name).join('\n'),
       anim: 0,
       frame: 0,
-      fps: clamp(Number($('sheetFps').value) || 24, 1, 60),
       playing: true,
       acc: 0,
       cellW: 1,
@@ -2238,9 +2264,9 @@ void main() {
     sheet.cellW = clamp(cell[0], 16, 2048);
     sheet.cellH = clamp(cell[1], 16, 2048);
 
-    $('sheetFps').value = String(sheet.fps);
     applySheetFrame();
     syncSheetUI();
+    syncExportToSheet();
     // El lienzo pasa a ser el cuadro, no la hoja entera.
     setCanvasSize(sheet.cellW, sheet.cellH);
     refreshImageTexture();
@@ -2272,6 +2298,7 @@ void main() {
       resizeTargets(); // mantiene el zoom: solo cambia el tamaño del lienzo
     }
     syncSheetUI();
+    syncExportToSheet();
     updateExportInfo();
     requestRender();
   }
@@ -2293,7 +2320,7 @@ void main() {
     if (!s || !s.playing) return;
     const total = s.anims[s.anim].frames.length;
     if (total < 2) return;
-    const step = 1 / clamp(s.fps || 24, 1, 60);
+    const step = 1 / expFps();
     s.acc += dt;
     if (s.acc < step) return;
     const advance = Math.floor(s.acc / step);
@@ -2607,6 +2634,90 @@ void main() {
     return false;
   }
 
+  /* ---- ZIP propio (método «store»: los WebP ya vienen comprimidos) ---- */
+  const CRC32_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /** Nombre de archivo seguro y en minúsculas: «BF idle dance» → «bf-idle-dance». */
+  function fileSlug(name) {
+    return String(name || '').trim().replace(/[^\w\-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'animacion';
+  }
+
+  /** Arma un ZIP con los archivos tal cual (sin comprimir). `files` = [{ name, bytes }]. */
+  function makeZip(files) {
+    const enc = new TextEncoder();
+    const now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name);
+      const size = f.bytes.length;
+      const sum = crc32(f.bytes);
+
+      const head = new Uint8Array(30 + name.length);
+      const hv = new DataView(head.buffer);
+      hv.setUint32(0, 0x04034b50, true);
+      hv.setUint16(4, 20, true);
+      hv.setUint16(6, 0x0800, true); // nombres en UTF-8
+      hv.setUint16(8, 0, true);      // sin compresión
+      hv.setUint16(10, dosTime, true);
+      hv.setUint16(12, dosDate, true);
+      hv.setUint32(14, sum, true);
+      hv.setUint32(18, size, true);
+      hv.setUint32(22, size, true);
+      hv.setUint16(26, name.length, true);
+      hv.setUint16(28, 0, true);
+      head.set(name, 30);
+      parts.push(head, f.bytes);
+
+      const dir = new Uint8Array(46 + name.length);
+      const dv = new DataView(dir.buffer);
+      dv.setUint32(0, 0x02014b50, true);
+      dv.setUint16(4, 20, true);
+      dv.setUint16(6, 20, true);
+      dv.setUint16(8, 0x0800, true);
+      dv.setUint16(10, 0, true);
+      dv.setUint16(12, dosTime, true);
+      dv.setUint16(14, dosDate, true);
+      dv.setUint32(16, sum, true);
+      dv.setUint32(20, size, true);
+      dv.setUint32(24, size, true);
+      dv.setUint16(28, name.length, true);
+      dv.setUint32(42, offset, true);
+      dir.set(name, 46);
+      central.push(dir);
+      offset += head.length + size;
+    }
+    const centralSize = central.reduce((n, c) => n + c.length, 0);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob(parts.concat(central, [end]), { type: 'application/zip' });
+  }
+
+  /** Calidad fija del codificador WebP (el panel 6 ya no la pide). */
+  const WEBP_QUALITY = 90;
+
   async function exportWebp() {
     const status = $('expStatus');
     const bar = $('progress');
@@ -2619,13 +2730,11 @@ void main() {
       return;
     }
 
-    const fps = clamp(Number($('expFps').value) || 24, 1, 60);
-    // con un spritesheet la duración es exactamente la de la animación elegida
-    const dur = anim ? anim.dur : clamp(Number($('expDur').value) || 2, 0.1, 10);
+    const fps = expFps();
+    const count = expFrames();
+    const dur = count / fps;
     const prevSheetFrame = anim ? state.sheet.frame : 0;
-    const quality = clamp(Math.round(Number($('expQuality').value)), 0, 100);
-    const loop = clamp(Math.round(Number($('expLoop').value)) || 0, 0, 65535);
-    const count = Math.max(1, Math.round(dur * fps));
+    const quality = WEBP_QUALITY;
 
     // El codificador vive en un heap de WebAssembly de 2 GB y ocupa ~3× el RGBA
     // de los cuadros: con lienzos grandes hay que avisar antes de intentarlo.
@@ -2700,7 +2809,7 @@ void main() {
         throw new Error('libwebp no pudo codificar ' + count + ' cuadros de ' + state.W + '×' + state.H +
           ' (se quedó sin memoria). Probá con menos FPS o duración, o con un lienzo más chico.');
       }
-      setLoopCount(out, loop);
+      setLoopCount(out, 0); // 0 = repetición infinita
 
       bar.style.width = '100%';
       const blob = new Blob([out], { type: 'image/webp' });
@@ -2732,6 +2841,116 @@ void main() {
     }
   }
 
+  /** Todas las animaciones de la hoja en un ZIP: un WebP animado por animación. */
+  async function exportSheetZip() {
+    const status = $('expStatus');
+    const bar = $('progress');
+    const s = state.sheet;
+    if (state.exporting || !s) return;
+
+    const fps = expFps();
+    const quality = WEBP_QUALITY;
+    const prevAnim = s.anim;
+    const prevFrame = s.frame;
+    const prevExpFps = $('expFps').value;
+    const prevExpFrames = $('expFrames').value;
+    const files = [];
+    const used = new Set();
+    const total = s.anims.length;
+    const frameMs = Math.round(1000 / fps);
+
+    state.exporting = true;
+    state.playing = false;
+    $('exportPng').disabled = true;
+    $('exportWebp').disabled = true;
+    $('exportZip').disabled = true;
+    bar.style.width = '0%';
+
+    try {
+      status.className = 'status busy';
+      status.textContent = 'Preparando el codificador WebP…';
+      const mod = await loadWebP();
+
+      for (let a = 0; a < total; a++) {
+        setSheetAnim(a); // el lienzo toma el cuadro más grande de esta animación
+        const anim = sheetAnimInfo();
+        const count = Math.max(1, Math.round(anim.dur * fps));
+        // mismo límite de memoria que la exportación de una sola animación
+        if (state.W * state.H * 4 * count > 420 * 1024 * 1024) {
+          throw new Error('"' + anim.name + '": ' + count + ' cuadros de ' + state.W + '×' + state.H +
+            ' pasan el límite del codificador. Bajá los FPS.');
+        }
+        const vec = new mod.VectorWebPAnimationFrame();
+        vec.resize(count, {
+          duration: frameMs,
+          data: new Uint8Array(4),
+          config: { lossless: 0, quality: quality },
+          has_config: true
+        });
+        for (let i = 0; i < count; i++) {
+          const t = (i / fps) * state.speed;
+          const f = sheetFrameAt(i, fps, anim);
+          if (state.sheet.frame !== f) {
+            state.sheet.frame = f;
+            applySheetFrame();
+          }
+          vec.set(i, {
+            duration: frameMs,
+            data: grabFrame(t),
+            config: { lossless: 0, quality: quality },
+            has_config: true
+          });
+          if (i % 3 === 0 || i === count - 1) {
+            bar.style.width = (((a + (i + 1) / count) / total) * 90).toFixed(1) + '%';
+            status.textContent = 'Animación ' + (a + 1) + '/' + total + ' · ' + anim.name +
+              ' · cuadro ' + (i + 1) + '/' + count;
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+        const out = mod.encodeAnimation(state.W, state.H, true, vec);
+        try { vec.delete(); } catch (e) { /* noop */ }
+        if (!out || !out.length) {
+          throw new Error('libwebp no pudo codificar "' + anim.name + '". Probá menos FPS o un lienzo más chico.');
+        }
+        setLoopCount(out, 0); // 0 = repetición infinita
+        const base = fileSlug(anim.name);
+        let name = base;
+        for (let n = 2; used.has(name); n++) name = base + '-' + n;
+        used.add(name);
+        files.push({ name: name + '.webp', bytes: out });
+        await new Promise((r) => setTimeout(r, 0));
+      }
+
+      status.textContent = 'Armando el ZIP con ' + files.length + ' animaciones…';
+      await new Promise((r) => setTimeout(r, 20));
+      const zip = makeZip(files);
+      const zipName = fileSlug(String(s.name || 'spritesheet').replace(/\.xml$/i, '')) + '-animaciones.zip';
+      bar.style.width = '100%';
+      download(zip, zipName);
+      status.className = 'status ok';
+      status.textContent = files.length + ' animaciones en ' + zipName + ' · ' + fps + ' fps · ' +
+        (zip.size / 1024).toFixed(0) + ' KB';
+    } catch (err) {
+      bar.style.width = '0%';
+      status.className = 'status err';
+      status.textContent = 'Error al exportar el ZIP: ' + (err && err.message ? err.message : err);
+    } finally {
+      // la hoja vuelve a la animación y el cuadro que se estaban viendo
+      if (state.sheet) {
+        setSheetAnim(prevAnim);
+        setSheetFrame(prevFrame);
+      }
+      // el ZIP recorre las animaciones: se devuelven los valores que puso el usuario
+      $('expFps').value = prevExpFps;
+      $('expFrames').value = prevExpFrames;
+      state.exporting = false;
+      $('exportPng').disabled = false;
+      $('exportWebp').disabled = false;
+      updateExportInfo();
+      requestRender();
+    }
+  }
+
   /* ================================================================ *
    * 9b. Timeline: animar parámetros en el tiempo (sólo PC)
    * ================================================================ */
@@ -2739,9 +2958,9 @@ void main() {
   const TL_ROW = 30;
   const TL_MIN_ROWS = 3;
 
-  function tlFps() { return clamp(Math.round(Number($('expFps').value) || 24), 1, 60); }
-  function tlDur() { return clamp(Number($('expDur').value) || 2, 0.1, 10); }
-  function tlFrames() { return Math.max(1, Math.round(tlDur() * tlFps())); }
+  function tlFps() { return expFps(); }
+  function tlDur() { return expDur(); }
+  function tlFrames() { return expFrames(); }
   function tlPx() { return clamp(Number($('tlZoom').value) || 16, 3, 40); }
 
   /** Nombres animados, en el orden del panel de parámetros. */
@@ -3339,13 +3558,6 @@ void main() {
       if (state.sheet) state.sheet.playing = false;
       setSheetFrame(Number(e.target.value));
     });
-    $('sheetFps').addEventListener('change', (e) => {
-      if (!state.sheet) return;
-      state.sheet.fps = clamp(Number(e.target.value) || 24, 1, 60);
-      e.target.value = String(state.sheet.fps);
-      state.sheet.acc = 0;
-      updateExportInfo(); // cambia la duración de la animación exportada
-    });
     $('sheetPlay').addEventListener('click', () => {
       if (!state.sheet) return;
       state.sheet.playing = !state.sheet.playing;
@@ -3424,8 +3636,9 @@ void main() {
     });
 
     $('exportPng').addEventListener('click', exportPng);
+    $('exportZip').addEventListener('click', exportSheetZip);
     $('exportWebp').addEventListener('click', exportWebp);
-    ['expFps', 'expDur'].forEach((id) => $(id).addEventListener('input', updateExportInfo));
+    ['expFps', 'expFrames'].forEach((id) => $(id).addEventListener('input', updateExportInfo));
 
     // arrastrar y soltar
     const stage = $('stage');
