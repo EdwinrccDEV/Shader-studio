@@ -348,6 +348,7 @@ section.card > h2 .n {
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .field.grow { flex: 1; }
+.field[hidden] { display: none; }
 .field > label {
   color: var(--muted);
   font-size: 15px;
@@ -579,6 +580,8 @@ textarea {
   vertical-align: 1px;
 }
 .check { display: flex; align-items: center; gap: 8px; justify-self: end; }
+.key-row { display: flex; align-items: center; gap: 10px; }
+.key-row .hint { flex: 1; min-width: 0; }
 
 /* parámetros: una fila por uniform */
 #params { display: flex; flex-direction: column; gap: 6px; }

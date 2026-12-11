@@ -203,13 +203,19 @@ void mainImage()
     values: {},
     source: '',
     shaderLabel: '—',
+    vertSource: null,      // .vert de OpenFL activo (null = quad de pantalla completa)
+    vertName: '',
+    vertGlsl: '',
+    quadPix: null,         // quad en píxeles para el .vert
+    uvFlip: null,          // uv con la Y dada vuelta (eje Flixel)
+    ortho: null,           // matriz píxeles → clip del .vert
     hasTime: true,
     chipMode: '',
     alphaTouched: false,
     flatAlpha: false,
     glsl: '',
     image: null,
-    imageBlend: 'normal',
+    key: { on: false, color: '#000000' },   // quitar el fondo de la imagen por color
     sheet: null,           // spritesheet activo: { image, frames, anims, anim, frame, fps, ... }
     sheetPending: null,    // XML leído esperando su PNG
     frameCanvas: null,     // recorte del cuadro actual (lo único que ven el shader y el lienzo)
@@ -222,7 +228,7 @@ void mainImage()
     lastTs: 0,
     fps: 0,
     exporting: false,
-    output: { bg: 'transparent', color: '#000000', blend: 'normal', alpha: 'luma', boost: 1 },
+    output: { bg: 'transparent', color: '#000000', alpha: 'luma', boost: 1 },
     compositeLocs: {},
     paramInputs: new Map(),
     timeline: { px: 16, tracks: new Map(), sel: null, drag: null, scrub: false }
@@ -252,8 +258,7 @@ uniform sampler2D uSrc;
 uniform sampler2D uBg;
 uniform vec3 uBgColor;
 uniform float uBgMode;    // 0 transparente | 1 color | 2 imagen
-uniform float uBlend;     // 0 normal | 1 aditivo | 2 pantalla
-uniform float uAlphaMode; // 0 del shader | 1 desde el brillo
+uniform float uAlphaMode; // 0 del shader | 1 desde el brillo | 2 del cuadro original
 uniform float uBoost;
 
 void main() {
@@ -270,28 +275,22 @@ void main() {
     bgA = 1.0;
   }
 
-  float a = (uAlphaMode > 0.5) ? max(s.r, max(s.g, s.b)) : s.a;
+  float a;
+  if (uAlphaMode > 1.5) {
+    // El shader pintó todo el cuadro (alfa 1): se recorta con el alfa del cuadro
+    // original, así el fondo que agrega el shader no tapa al sprite.
+    a = s.a * texture2D(uBg, vUv).a;
+  } else if (uAlphaMode > 0.5) {
+    a = max(s.r, max(s.g, s.b));
+  } else {
+    a = s.a;
+  }
   a = clamp(a * uBoost, 0.0, 1.0);
 
   vec3 sc = clamp(s.rgb, 0.0, 1.0);
-  vec3 blended;
-  if (uBlend > 1.5) {
-    blended = 1.0 - (1.0 - sc) * (1.0 - bg);
-  } else if (uBlend > 0.5) {
-    blended = min(sc + bg, vec3(1.0));
-  } else {
-    blended = sc;
-  }
 
   float outA = clamp(a + bgA * (1.0 - a), 0.0, 1.0);
-  vec3 outRgb;
-  if (uBlend > 0.5) {
-    outRgb = blended;
-  } else if (outA > 0.0001) {
-    outRgb = (sc * a + bg * bgA * (1.0 - a)) / outA;
-  } else {
-    outRgb = sc;
-  }
+  vec3 outRgb = outA > 0.0001 ? (sc * a + bg * bgA * (1.0 - a)) / outA : sc;
 
   gl_FragColor = vec4(clamp(outRgb, 0.0, 1.0), outA);
 }`;
@@ -306,6 +305,95 @@ void main() {
     return '#version 300 es\n' + VERT_SRC
       .replace(/\battribute\b/g, 'in')
       .replace(/\bvarying\b/g, 'out');
+  }
+
+  /* ---- .vert de escenario (OpenFL / Flixel) ---- */
+
+  /**
+   * Encabezado que OpenFL inyecta con `#pragma header` en un .vert. Se declara
+   * solo lo que el shader no declara por su cuenta.
+   */
+  const VERT_PRELUDE = [
+    ['openfl_Position', 'attribute vec4 openfl_Position;'],
+    ['openfl_TextureCoord', 'attribute vec2 openfl_TextureCoord;'],
+    ['openfl_Matrix', 'uniform mat4 openfl_Matrix;'],
+    ['openfl_Alpha', 'uniform float openfl_Alpha;'],
+    ['openfl_ColorMultiplier', 'uniform vec4 openfl_ColorMultiplier;'],
+    ['openfl_ColorOffset', 'uniform vec4 openfl_ColorOffset;'],
+    ['openfl_HasColorTransform', 'uniform bool openfl_HasColorTransform;'],
+    ['alpha', 'uniform float alpha;'],
+    ['colorMultiplier', 'uniform vec4 colorMultiplier;'],
+    ['colorOffset', 'uniform vec4 colorOffset;'],
+    ['hasColorTransform', 'uniform bool hasColorTransform;'],
+    ['openfl_TextureCoordv', 'varying vec2 openfl_TextureCoordv;'],
+    ['openfl_Alphav', 'varying float openfl_Alphav;'],
+    ['openfl_ColorOffsetv', 'varying vec4 openfl_ColorOffsetv;'],
+    ['openfl_ColorMultiplierv', 'varying vec4 openfl_ColorMultiplierv;']
+  ];
+
+  /** ¿El shader ya declara ese nombre con attribute/in/varying/out/uniform? */
+  function declaredSelf(body, name) {
+    return new RegExp('\\b(?:attribute|in|varying|out|uniform)\\s+(?:(?:lowp|mediump|highp)\\s+)?(?:\\w+\\s+)?' + name + '\\b').test(body);
+  }
+
+  function toEs3Body(src) {
+    return src
+      .replace(/\battribute\b/g, 'in')
+      .replace(/\bvarying\b/g, 'out')
+      .replace(/\btexture2D\b/g, 'texture');
+  }
+
+  /** Expande un .vert de FNF (escenario de OpenFL) al GLSL que WebGL entiende. */
+  function preprocessVert(src, es3) {
+    let body = String(src).replace(/\r\n?/g, '\n');
+    // `#pragma header` lo pone VERT_PRELUDE; `modifierUniforms` y
+    // `modifierFunctions` los usa modchart para meter código en el .frag.
+    body = body.replace(/^[ \t]*#pragma[ \t]+(?:header|modifierUniforms|modifierFunctions|opengl)[ \t]*$/gm, '');
+    body = body.replace(/^[ \t]*#version[^\n]*$/gm, '');
+    body = body.replace(/^[ \t]*#(?:include|import)[^\n]*$/gm, '');
+
+    const prelude = [];
+    for (const [name, decl] of VERT_PRELUDE) {
+      if (!declaredSelf(body, name)) prelude.push(decl);
+    }
+    // Uniforms que el estudio completa solo y que algunos .vert dan por hechos.
+    if (/\biTime\b/.test(body) && !declaredSelf(body, 'iTime')) prelude.push('uniform float iTime;');
+    if (/\bopenfl_TextureSize\b/.test(body) && !declaredSelf(body, 'openfl_TextureSize')) prelude.push('uniform vec2 openfl_TextureSize;');
+    if (/\biResolution\b/.test(body) && !declaredSelf(body, 'iResolution')) prelude.push('uniform vec2 iResolution;');
+
+    // Lo que el .frag espera del vértice: si el .vert no lo escribe, se escribe acá.
+    const fills = [];
+    if (!declaredSelf(body, 'openfl_TextureCoordv')) fills.push(['openfl_TextureCoordv', 'openfl_TextureCoord']);
+    if (!declaredSelf(body, 'screenCoord')) {
+      prelude.push('varying vec2 screenCoord;');
+      fills.push(['screenCoord', 'openfl_TextureCoord']);
+    }
+
+    let tail = '';
+    if (fills.length) {
+      body = '#define main fnfVertMain\n' + body;
+      tail = '\n#undef main\nvoid main() {\n  fnfVertMain();\n' +
+        fills.map((f) => '  ' + f[0] + ' = ' + f[1] + ';\n').join('') + '}\n';
+    }
+
+    if (es3) {
+      body = toEs3Body(body);
+      tail = toEs3Body(tail);
+      for (let i = 0; i < prelude.length; i++) prelude[i] = toEs3Body(prelude[i]);
+    }
+    return prelude.join('\n') + '\n#line 1\n' + body + tail;
+  }
+
+  /** Salidas (`varying` / `out`) que declara un .vert: el .frag las recibe igual. */
+  function vertVaryingList(src) {
+    const list = [];
+    const body = String(src).replace(/\r\n?/g, '\n');
+    const re = /^[ \t]*(?:varying|out)[ \t]+(?:(?:lowp|mediump|highp)[ \t]+)?(\w+)[ \t]+([A-Za-z_]\w*)[ \t]*;/gm;
+    let m;
+    while ((m = re.exec(body))) {
+      if (!list.some((v) => v.name === m[2])) list.push({ type: m[1], name: m[2] });
+    }
+    return list;
   }
 
   function compositeSource(es3) {
@@ -989,7 +1077,8 @@ void main() {
   }
 
   /** Expande un .frag de FNF al GLSL que WebGL entiende. */
-  function preprocess(src, es3, defaults) {
+  function preprocess(src, es3, defaults, vertVaryings) {
+    const vertOut = new Map((vertVaryings || []).map((v) => [v.name, v.type]));
     let body = String(src).replace(/\r\n?/g, '\n');
     body = body.replace(/^[ \t]*#pragma[ \t]+header[ \t]*$/gm, '');
     // Directivas que GLSL ES no entiende o que el estudio resuelve solo: el
@@ -1014,7 +1103,7 @@ void main() {
     head.push('precision mediump float;');
     head.push('#endif');
 
-    if (!has(/(?:varying|in)\s+(?:lowp\s+|mediump\s+|highp\s+)?vec2\s+openfl_TextureCoordv/)) {
+    if (!vertOut.has('openfl_TextureCoordv') && !has(/(?:varying|in)\s+(?:lowp\s+|mediump\s+|highp\s+)?vec2\s+openfl_TextureCoordv/)) {
       head.push(es3 ? 'in vec2 openfl_TextureCoordv;' : 'varying vec2 openfl_TextureCoordv;');
     }
     if (!has(/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?vec2\s+openfl_TextureSize/)) {
@@ -1063,7 +1152,7 @@ void main() {
     const typed = (name) => new RegExp('\\b(?:lowp\\s+|mediump\\s+|highp\\s+)?(?:float|vec2|vec3|vec4|int|bool)\\s+' + name + '\\b').test(body);
     const injected = new Set();
     const need = (name, type) => {
-      if (injected.has(name) || typed(name)) return;
+      if (injected.has(name) || typed(name) || vertOut.has(name)) return;
       injected.add(name);
       head.push('uniform ' + type + ' ' + name + ';');
     };
@@ -1102,7 +1191,7 @@ void main() {
       need('uCameraBounds', 'vec4');
       need('uFrameBounds', 'vec4');
       // screenCoord lo entrega el vertex shader (la coord de textura del cuadro)
-      if (!/\bvec2\s+screenCoord\b/.test(body)) head.push(es3 ? 'in vec2 screenCoord;' : 'varying vec2 screenCoord;');
+      if (!vertOut.has('screenCoord') && !/\bvec2\s+screenCoord\b/.test(body)) head.push(es3 ? 'in vec2 screenCoord;' : 'varying vec2 screenCoord;');
       const tex = es3 ? 'texture' : 'texture2D';
       // Se declaran en el encabezado y se definen después del cuerpo: así pueden
       // usar uniforms que declara el propio shader (uCameraBounds) sin duplicarlos.
@@ -1128,6 +1217,12 @@ void main() {
     }
     if (/\bfragColor\b/.test(body) && !/#define\s+fragColor\b/.test(body)) {
       head.push('#define fragColor ' + (es3 ? 'fnfFragColor' : 'gl_FragColor'));
+    }
+
+    // Salidas del .vert: el .frag las recibe con el mismo tipo y nombre.
+    for (const [vName, vType] of vertOut) {
+      if (new RegExp('\\b(?:varying|in)\\s+(?:(?:lowp|mediump|highp)\\s+)?' + vType + '\\s+' + vName + '\\b').test(body)) continue;
+      head.push((es3 ? 'in ' : 'varying ') + vType + ' ' + vName + ';');
     }
 
     if (es3) {
@@ -1174,9 +1269,9 @@ void main() {
     return sh;
   }
 
-  function buildProgram(fragSrc) {
+  function buildProgram(fragSrc, vertGlsl) {
     const gl = state.gl;
-    const vs = createShader(gl.VERTEX_SHADER, vertSource(state.es3), 'vertex shader');
+    const vs = createShader(gl.VERTEX_SHADER, vertGlsl === undefined ? vertSource(state.es3) : vertGlsl, 'vertex shader');
     const fs = createShader(gl.FRAGMENT_SHADER, fragSrc, 'fragment shader');
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
@@ -1210,18 +1305,56 @@ void main() {
     return out;
   }
 
-  function bindQuad(prog) {
+  function bindQuad(prog, customVert) {
     const gl = state.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, state.quad);
+    const custom = customVert === undefined ? (prog === state.prog && !!state.vertSource) : customVert;
     let a = state.attribs.get(prog);
     if (!a) {
+      const posName = custom ? 'openfl_Position' : 'aPos';
+      const uvName = custom ? 'openfl_TextureCoord' : 'aUv';
       a = {
-        pos: gl.getAttribLocation(prog, 'aPos'),
-        uv: gl.getAttribLocation(prog, 'aUv'),
+        custom: custom,
+        pos: gl.getAttribLocation(prog, posName),
+        uv: gl.getAttribLocation(prog, uvName),
         flip: gl.getUniformLocation(prog, 'uFlipUv')
       };
+      if (custom) {
+        a.extra = [];
+        const n = gl.getProgramParameter(prog, gl.ACTIVE_ATTRIBUTES);
+        for (let i = 0; i < n; i++) {
+          const info = gl.getActiveAttrib(prog, i);
+          if (!info || info.name === posName || info.name === uvName) continue;
+          a.extra.push(gl.getAttribLocation(prog, info.name));
+        }
+      }
       state.attribs.set(prog, a);
     }
+
+    if (a.custom) {
+      // `openfl_Position` viene en píxeles y `openfl_Matrix` lo lleva a clip.
+      // Es vec4 y el buffer trae 2 floats: z = 0, w = 1.
+      if (a.pos >= 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, state.quadPix);
+        gl.enableVertexAttribArray(a.pos);
+        gl.vertexAttribPointer(a.pos, 2, gl.FLOAT, false, 16, 0);
+      }
+      if (a.uv >= 0) {
+        const flip = state.yAxis === 'flixel';
+        gl.bindBuffer(gl.ARRAY_BUFFER, flip ? state.uvFlip : state.quadPix);
+        gl.enableVertexAttribArray(a.uv);
+        if (flip) gl.vertexAttribPointer(a.uv, 2, gl.FLOAT, false, 8, 0);
+        else gl.vertexAttribPointer(a.uv, 2, gl.FLOAT, false, 16, 8);
+      }
+      // Atributos del .vert sin buffer (noteCurPos, vertexID…): constantes en 0.
+      for (const loc of a.extra) {
+        if (loc < 0) continue;
+        gl.disableVertexAttribArray(loc);
+        gl.vertexAttrib1f(loc, 0);
+      }
+      return a;
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.quad);
     if (a.pos >= 0) {
       gl.enableVertexAttribArray(a.pos);
       gl.vertexAttribPointer(a.pos, 2, gl.FLOAT, false, 16, 0);
@@ -1270,6 +1403,13 @@ void main() {
     gl.bindBuffer(gl.ARRAY_BUFFER, state.quad);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 
+    // Quad en píxeles para los .vert: openfl_Position está en coordenadas de pantalla.
+    state.quadPix = gl.createBuffer();
+    // UV con la Y dada vuelta: el .vert copia la coord tal cual, sin uFlipUv.
+    state.uvFlip = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.uvFlip);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]), gl.STATIC_DRAW);
+
     state.imageTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, state.imageTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1280,7 +1420,7 @@ void main() {
 
     state.progComposite = buildProgram(compositeSource(state.es3));
     state.compositeLocs = {};
-    const names = ['uSrc', 'uBg', 'uBgColor', 'uBgMode', 'uBlend', 'uAlphaMode', 'uBoost'];
+    const names = ['uSrc', 'uBg', 'uBgColor', 'uBgMode', 'uAlphaMode', 'uBoost'];
     for (const n of names) state.compositeLocs[n] = gl.getUniformLocation(state.progComposite, n);
 
     gl.disable(gl.BLEND);
@@ -1301,6 +1441,18 @@ void main() {
     state.rawPixels = null;
     state.viewImage = null;
     state.viewStage = null;
+
+    // Quad del .vert en píxeles + matriz que lo lleva a clip (-1…1).
+    if (state.quadPix) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, state.quadPix);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+        0, 0, 0, 0,
+        W, 0, 1, 0,
+        0, H, 0, 1,
+        W, H, 1, 1
+      ]), gl.STATIC_DRAW);
+    }
+    state.ortho = new Float32Array([2 / W, 0, 0, 0, 0, 2 / H, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1]);
 
     if (state.sceneTex) gl.deleteTexture(state.sceneTex);
     if (state.fbo) gl.deleteFramebuffer(state.fbo);
@@ -1343,30 +1495,25 @@ void main() {
     updateExportInfo();
   }
 
-  /** Modos de mezcla de la imagen contra el fondo (el canvas 2D los hace solo). */
-  const IMG_BLEND_OPS = {
-    add: 'lighter', screen: 'screen', multiply: 'multiply', lighten: 'lighten',
-    darken: 'darken', overlay: 'overlay', difference: 'difference'
-  };
-
-  /** La imagen se mezcla sobre el fondo sólido del panel 5 (si no hay color, no hay con qué). */
-  function imageBlendBackdrop() {
-    return state.output.bg === 'color' ? state.output.color : null;
-  }
-
-  function imageBlendIsKey() {
-    return state.imageBlend === 'luma' || state.imageBlend === 'lumaInv';
-  }
-
-  /** Alfa = brillo (o su inverso): recorta fondos negros o blancos sin tocar el color. */
-  function keyByLuma(ctx, w, h, invert) {
+  /**
+   * Vuelve transparente el color elegido (fondo del sprite). Deja un borde suave
+   * para no cortar el borde de la imagen con dientes de sierra.
+   */
+  function keyByColor(ctx, w, h, hex) {
     if (!w || !h) return;
+    const k = hexToRgb(hex);
     const img = ctx.getImageData(0, 0, w, h);
     const d = img.data;
+    const near = 0.08;
+    const far = 0.3;
     for (let i = 0; i < d.length; i += 4) {
       if (d[i + 3] === 0) continue; // fuera de la imagen: no tocar
-      const m = Math.max(d[i], d[i + 1], d[i + 2]) / 255;
-      d[i + 3] = Math.round(d[i + 3] * (invert ? 1 - m : m));
+      const dr = d[i] / 255 - k[0];
+      const dg = d[i + 1] / 255 - k[1];
+      const db = d[i + 2] / 255 - k[2];
+      const dist = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db));
+      if (dist <= near) d[i + 3] = 0;
+      else if (dist < far) d[i + 3] = Math.round((d[i + 3] * (dist - near)) / (far - near));
     }
     ctx.putImageData(img, 0, 0);
   }
@@ -1382,15 +1529,6 @@ void main() {
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, state.W, state.H);
     if (state.image) {
-      const key = imageBlendIsKey();
-      if (!key) {
-        const backdrop = imageBlendBackdrop();
-        if (backdrop) {
-          ctx.fillStyle = backdrop;
-          ctx.fillRect(0, 0, state.W, state.H);
-        }
-        ctx.globalCompositeOperation = IMG_BLEND_OPS[state.imageBlend] || 'source-over';
-      }
       const iw = state.image.naturalWidth || state.image.width;
       const ih = state.image.naturalHeight || state.image.height;
       if (iw && ih) {
@@ -1402,8 +1540,8 @@ void main() {
         ctx.drawImage(state.image, (state.W - dw) / 2, (state.H - dh) / 2, dw, dh);
       }
       ctx.globalCompositeOperation = 'source-over';
-      if (key) keyByLuma(ctx, state.W, state.H, state.imageBlend === 'lumaInv');
     }
+    if (state.key.on) keyByColor(ctx, state.W, state.H, state.key.color);
     return c;
   }
 
@@ -1422,6 +1560,9 @@ void main() {
    * 5. Pases de dibujo
    * ================================================================ */
   const TIME_RE = /^(i_?time|u_?time|time|ftime|elapsed_?time|iGlobalTime)$/i;
+  const IDENT2 = new Float32Array([1, 0, 0, 1]);
+  const IDENT3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const IDENT4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
   function setPass1Uniforms(t) {
     const gl = state.gl;
@@ -1437,6 +1578,19 @@ void main() {
       const loc = u.loc;
       if (!loc) continue;
       if (u.name === 'iTimeDelta') { gl.uniform1f(loc, delta); continue; }
+      // Matrices y datos de escenario: el .vert los espera con valores neutros.
+      if (u.type === gl.FLOAT_MAT4) {
+        gl.uniformMatrix4fv(loc, false, u.name === 'openfl_Matrix' ? state.ortho : IDENT4);
+        continue;
+      }
+      if (u.type === gl.FLOAT_MAT3) { gl.uniformMatrix3fv(loc, false, IDENT3); continue; }
+      if (u.type === gl.FLOAT_MAT2) { gl.uniformMatrix2fv(loc, false, IDENT2); continue; }
+      if (u.name === 'openfl_Alpha' || u.name === 'alpha') { gl.uniform1f(loc, 1); continue; }
+      if (u.name === 'openfl_ColorMultiplier' || u.name === 'colorMultiplier') { gl.uniform4f(loc, 1, 1, 1, 1); continue; }
+      if (u.name === 'openfl_ColorOffset' || u.name === 'colorOffset') { gl.uniform4f(loc, 0, 0, 0, 0); continue; }
+      if (u.name === 'openfl_HasColorTransform' || u.name === 'hasColorTransform' || u.name === 'hasColorOffset' || u.name === 'hasTransform') { gl.uniform1i(loc, 0); continue; }
+      if (u.name === 'screenX') { gl.uniform1f(loc, state.W / 2); continue; }
+      if (u.name === 'screenY') { gl.uniform1f(loc, state.H / 2); continue; }
       if (u.name === '_camSize') { gl.uniform4f(loc, 0, 0, state.W, state.H); continue; }
       if (u.name === 'iMouse') {
         gl.uniform4f(loc, state.W * 0.5, state.H * 0.5, state.W * 0.5, state.H * 0.5);
@@ -1526,8 +1680,7 @@ void main() {
     const rgb = hexToRgb(state.output.color);
     gl.uniform3f(L.uBgColor, rgb[0], rgb[1], rgb[2]);
     gl.uniform1f(L.uBgMode, state.output.bg === 'color' ? 1 : state.output.bg === 'image' ? 2 : 0);
-    gl.uniform1f(L.uBlend, state.output.blend === 'additive' ? 1 : state.output.blend === 'screen' ? 2 : 0);
-    gl.uniform1f(L.uAlphaMode, state.output.alpha === 'luma' ? 1 : 0);
+    gl.uniform1f(L.uAlphaMode, state.output.alpha === 'luma' ? 1 : state.output.alpha === 'source' ? 2 : 0);
     gl.uniform1f(L.uBoost, state.output.boost);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -1689,12 +1842,14 @@ void main() {
       let workSrc = String(src);
       let floatCount = 0;
       const defaults = {};
-      glsl = preprocess(workSrc, state.es3, defaults);
+      const vertVaryings = state.vertSource ? vertVaryingList(state.vertSource) : null;
+      const vertGlsl = state.vertSource ? preprocessVert(state.vertSource, state.es3) : undefined;
+      glsl = preprocess(workSrc, state.es3, defaults, vertVaryings);
       let prog = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 3 && !prog; attempt++) {
         try {
-          prog = buildProgram(glsl);
+          prog = buildProgram(glsl, vertGlsl);
         } catch (err) {
           lastErr = err;
           // Rescate: WebGL no convierte int → float como el OpenGL de escritorio.
@@ -1702,7 +1857,7 @@ void main() {
           if (!fixed) break;
           workSrc = fixed.src;
           floatCount += fixed.count;
-          glsl = preprocess(workSrc, state.es3);
+          glsl = preprocess(workSrc, state.es3, undefined, vertVaryings);
         }
       }
       if (!prog) throw lastErr;
@@ -1711,6 +1866,7 @@ void main() {
       state.uniforms = collectUniforms(prog);
       state.source = src;
       state.glsl = glsl;
+      state.vertGlsl = vertGlsl || '';
       state.shaderLabel = label || 'personalizado';
       state.attribs.delete(prog);
 
@@ -1730,7 +1886,9 @@ void main() {
         }
       }
 
-      $('glslOut').innerHTML = highlightGlsl(glsl);
+      $('glslOut').innerHTML = highlightGlsl(
+        (vertGlsl ? '// ---- vertex shader ----\n' + vertGlsl + '\n\n// ---- fragment shader ----\n' : '') + glsl
+      );
       renderFragHighlight();
       $('statsShader').textContent = state.shaderLabel;
       $('stageEmpty').style.display = 'none';
@@ -1743,7 +1901,6 @@ void main() {
 
       if (opts.autoOutput !== false) {
         state.output.alpha = sprite ? 'shader' : 'luma';
-        state.output.blend = 'normal';
         state.output.bg = 'transparent';
         syncOutputUI();
       }
@@ -1758,20 +1915,23 @@ void main() {
       status.textContent = 'Shader "' + state.shaderLabel + '" compilado y aplicado.' +
         (floatCount ? ' Se agregaron ' + floatCount + ' conversiones int → float: WebGL no las hace solo.' : '') +
         (ignoredIncludes ? ' Se ignoraron ' + ignoredIncludes + ' #include/#import (el estudio no puede leer archivos sueltos).' : '') +
-        (sprite ? '' : ' No usa la imagen: podés exportar el efecto solo.');
+        (sprite ? '' : ' No usa la imagen: podés exportar el efecto solo.') +
+        (state.vertSource ? ' Vertex shader: ' + state.vertName + '.' : '');
+      return true;
     } catch (err) {
       status.className = 'status err';
       status.textContent = String(err && err.message ? err.message : err);
       $('glslOut').innerHTML = highlightGlsl(glsl || '');
       renderFragHighlight();
       $('statsShader').textContent = state.shaderLabel + ' (error)';
+      return false;
     }
   }
 
   /* ================================================================ *
    * 7. UI: parámetros del shader
    * ================================================================ */
-  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$|uCameraBounds$|uFrameBounds$|uScreenResolution$)/i;
+  const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$|uCameraBounds$|uFrameBounds$|uScreenResolution$|screenX$|screenY$|alpha$|colorMultiplier$|colorOffset$|hasColorTransform$|hasColorOffset$|hasTransform$)/i;
 
   function numberInput(value, step) {
     const inp = document.createElement('input');
@@ -1789,6 +1949,7 @@ void main() {
     return state.uniforms.filter((u) => {
       if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_CUBE) return false;
       if (SKIP_PARAMS.test(u.name) || TIME_RE.test(u.name)) return false;
+      if (u.type === gl.FLOAT_MAT2 || u.type === gl.FLOAT_MAT3 || u.type === gl.FLOAT_MAT4) return false;
       if (u.size > 1) return false;
       return true;
     });
@@ -1896,10 +2057,11 @@ void main() {
   function syncOutputUI() {
     $('bgMode').value = state.output.bg;
     $('bgColor').value = state.output.color;
-    $('blendMode').value = state.output.blend;
     $('alphaMode').value = state.output.alpha;
     $('alphaBoost').value = String(state.output.boost);
     $('alphaBoostOut').textContent = state.output.boost.toFixed(2) + '×';
+    $('keyBg').checked = state.key.on;
+    $('keyColor').value = state.key.color;
   }
 
   function setStatsTime(v) {
@@ -1907,16 +2069,20 @@ void main() {
     if (el) el.textContent = v;
   }
 
-  /** Habilita o apaga los controles de tiempo según si el shader usa iTime. */
+  /** Hay algo que avanza con el reloj: el iTime del shader o los cuadros de la hoja. */
+  function timeActive() { return !!(state.hasTime || state.sheet); }
+
+  /** Habilita o apaga los controles de tiempo según si hay algo que animar. */
   function syncAnimationUI() {
-    const on = state.hasTime;
+    const on = timeActive();
     $('playBtn').disabled = !on;
     $('rewind').disabled = !on;
     $('speed').disabled = !on;
     $('time').disabled = !on;
     $('playBtn').textContent = on ? (state.playing ? 'Pausa' : 'Play') : 'Estático';
+    $('playBtn').classList.toggle('primary', on && !state.playing);
 
-    const mode = on ? 'anim' : 'static';
+    const mode = state.hasTime ? 'anim' : 'static';
     if (state.chipMode !== mode) {
       state.chipMode = mode;
       $('chipTime').innerHTML = on ? 't <b id="statsTime">0.00</b>s' : 'estático';
@@ -1928,7 +2094,7 @@ void main() {
   function expFps() { return clamp(Math.round(Number($('expFps').value) || 24), 1, 60); }
 
   /** Cantidad de cuadros del WebP tal como la pide el usuario. */
-  function expFrames() { return clamp(Math.round(Number($('expFrames').value) || 1), 1, 999); }
+  function expFrames() { return clamp(Math.round(Number($('expFrames').value) || 1), 1, 6000); }
 
   /** Duración resultante: cuadros / FPS. El usuario nunca escribe segundos. */
   function expDur() { return expFrames() / expFps(); }
@@ -1976,10 +2142,35 @@ void main() {
     syncTimeline();
   }
 
+  /** ¿La imagen/cuadro actual tiene alguna zona transparente? (muestra 48×48). */
+  function sourceHasAlpha() {
+    const img = state.image;
+    if (!img) return false;
+    const iw = img.naturalWidth || img.width || 0;
+    const ih = img.naturalHeight || img.height || 0;
+    if (!iw || !ih) return false;
+    const c = state.alphaProbeCanvas || (state.alphaProbeCanvas = document.createElement('canvas'));
+    if (c.width !== 48 || c.height !== 48) {
+      c.width = 48;
+      c.height = 48;
+    }
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.clearRect(0, 0, 48, 48);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(img, 0, 0, 48, 48);
+    const d = ctx.getImageData(0, 0, 48, 48).data;
+    for (let i = 3; i < d.length; i += 4) {
+      if (d[i] < 250) return true;
+    }
+    return false;
+  }
+
   /**
    * Muchos shaders de FNF sólo pintan RGB y dejan el alfa en 0 (`bitmap` transparente,
    * `gl_FragColor = vec4(color, sampled.a)`), así que el archivo exportado sale invisible.
    * En ese caso pasamos el alfa a “desde el brillo” y avisamos.
+   * Otros devuelven alfa 1 en todo el cuadro: el fondo que agregan (casi siempre negro)
+   * tapa el sprite. Ahí pasamos el alfa a “del cuadro” para recortar al original.
    */
   function checkShaderAlpha() {
     const gl = state.gl;
@@ -1995,23 +2186,24 @@ void main() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     let maxA = 0;
+    let minA = 255;
     let maxRgb = 0;
     for (let i = 0; i < probe.length; i += 4) {
-      if (probe[i + 3] > maxA) {
-        maxA = probe[i + 3];
-        if (maxA > 8) break; // ya tiene alfa propio, no hay nada que avisar
-      }
+      const a = probe[i + 3];
+      if (a > maxA) maxA = a;
+      if (a < minA) minA = a;
       const rgb = Math.max(probe[i], probe[i + 1], probe[i + 2]);
       if (rgb > maxRgb) maxRgb = rgb;
     }
 
-    const flat = maxA <= 8 && maxRgb > 8;
-    state.flatAlpha = flat;
+    const flatClear = maxA <= 8 && maxRgb > 8;           // alfa 0 en todo el cuadro
+    const flatOpaque = minA >= 250 && sourceHasAlpha();   // alfa 1 sobre un cuadro con transparencia
+    state.flatAlpha = flatClear;
     const warn = $('alphaWarning');
     if (!warn) return;
 
-    if (flat) {
-      if (!state.alphaTouched && state.output.alpha !== 'luma') {
+    if (flatClear) {
+      if (!state.alphaTouched && state.output.alpha === 'shader') {
         state.output.alpha = 'luma';
         syncOutputUI();
         present();
@@ -2019,6 +2211,14 @@ void main() {
       warn.textContent = 'Este shader no escribe alfa: todo el cuadro sale con alfa 0 y el archivo ' +
         'quedaría transparente (o el efecto se perdería sobre el fondo). Usá “Desde el brillo” ' +
         'para que el alfa salga del color, o cargá una imagen con alfa.';
+    } else if (flatOpaque) {
+      if (!state.alphaTouched && state.output.alpha !== 'source') {
+        state.output.alpha = 'source';
+        syncOutputUI();
+        present();
+      }
+      warn.textContent = 'Este shader devuelve alfa 1 en todo el cuadro: el fondo que pinta tapa ' +
+        'al sprite. Canal alfa en “Del cuadro” para recortar el resultado al alfa original.';
     } else {
       warn.textContent = '';
     }
@@ -2158,6 +2358,8 @@ void main() {
 
   /** Tamaño del cuadro para la animación actual: el más grande del grupo. */
   function sheetCell(s) {
+    const cur = s.anims[s.anim];
+    if (cur && cur.cellW) return [cur.cellW, cur.cellH];
     let w = 1;
     let h = 1;
     for (const item of s.anims[s.anim].frames) {
@@ -2191,23 +2393,34 @@ void main() {
   }
 
   function clearSheet() {
+    if (state.sheet && state.sheet.atlas && state.sheet.atlas.dispose) state.sheet.atlas.dispose();
     state.sheet = null;
     state.sheetPending = null;
     const panel = $('sheetPanel');
     if (panel) panel.hidden = true;
     updateExportInfo();
+    syncAnimationUI();
   }
 
   /** Recorta el cuadro actual: es la única imagen que ven el shader y la vista. */
   function applySheetFrame() {
     const s = state.sheet;
     if (!s) return;
-    const f = s.frames[s.anims[s.anim].frames[s.frame].frame];
+
     const c = state.frameCanvas || (state.frameCanvas = document.createElement('canvas'));
     if (c.width !== s.cellW || c.height !== s.cellH) {
       c.width = s.cellW;
       c.height = s.cellH;
     }
+    if (s.atlas) {
+      // spritemap de Animate: el cuadro se arma con matrices, no se recorta
+      const a = s.anims[s.anim];
+      s.atlas.render(c, a.tl, a.start + (a.frames[s.frame].frame || 0), a.ox, a.oy, 1);
+      state.image = c;
+      refreshImageTexture();
+      return;
+    }
+    const f = s.frames[s.anims[s.anim].frames[s.frame].frame];
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, s.cellW, s.cellH);
     ctx.imageSmoothingEnabled = false;
@@ -2241,10 +2454,13 @@ void main() {
     range.max = String(Math.max(0, total - 1));
     range.value = String(s.frame);
     $('sheetFrameOut').textContent = (s.frame + 1) + ' / ' + total;
-    $('sheetPlay').textContent = s.playing ? 'Pausar' : 'Reproducir';
+    // un solo estado de reproducción para la hoja y el timeline
+    $('sheetPlay').textContent = state.playing ? 'Pausar' : 'Reproducir';
   }
 
   function applySheet(parsed, img, xmlName, pngName) {
+    // si había un spritemap cargado, sus imágenes ya no se usan
+    if (state.sheet && state.sheet.atlas && state.sheet.atlas.dispose) state.sheet.atlas.dispose();
     state.sheetPending = null;
     const sheet = {
       image: img,
@@ -2254,8 +2470,6 @@ void main() {
       animsKey: parsed.anims.map((a) => a.name).join('\n'),
       anim: 0,
       frame: 0,
-      playing: true,
-      acc: 0,
       cellW: 1,
       cellH: 1
     };
@@ -2271,6 +2485,8 @@ void main() {
     setCanvasSize(sheet.cellW, sheet.cellH);
     refreshImageTexture();
     updateExportInfo(); // la duración de exportación pasa a ser la de la animación
+    setTime(0);         // la hoja arranca en el cuadro 0 y el timeline también
+    syncAnimationUI();
 
     const size = imageSize(img);
     $('imageInfo').textContent = (xmlName || 'spritesheet') + ' — hoja ' + size[0] + '×' + size[1] +
@@ -2285,7 +2501,6 @@ void main() {
     if (!s) return;
     s.anim = clamp(Math.round(index), 0, s.anims.length - 1);
     s.frame = 0;
-    s.acc = 0;
     const cell = sheetCell(s);
     s.cellW = clamp(cell[0], 16, 2048);
     s.cellH = clamp(cell[1], 16, 2048);
@@ -2300,6 +2515,7 @@ void main() {
     syncSheetUI();
     syncExportToSheet();
     updateExportInfo();
+    setTime(0); // la hora vuelve a 0: el cuadro 0 y el timeline coinciden
     requestRender();
   }
 
@@ -2308,24 +2524,25 @@ void main() {
     if (!s) return;
     const total = s.anims[s.anim].frames.length;
     s.frame = clamp(Math.round(index), 0, total - 1);
-    s.acc = 0;
+    // el cuadro mueve el reloj del timeline: los dos son lo mismo
+    const dur = tlDur();
+    setTime(total > 1 ? (s.frame / total) * dur : 0);
     applySheetFrame();
     syncSheetUI();
     requestRender();
   }
 
-  /** Avanza la animación del spritesheet con el reloj del bucle. */
-  function sheetTick(dt) {
+  /** El cuadro de la hoja sale del reloj del timeline: un solo reloj, sin desfase. */
+  function sheetTick() {
     const s = state.sheet;
-    if (!s || !s.playing) return;
+    if (!s) return;
     const total = s.anims[s.anim].frames.length;
     if (total < 2) return;
-    const step = 1 / expFps();
-    s.acc += dt;
-    if (s.acc < step) return;
-    const advance = Math.floor(s.acc / step);
-    s.acc -= advance * step;
-    s.frame = (s.frame + advance) % total;
+    const dur = tlDur();
+    if (!(dur > 0)) return;
+    const f = Math.min(total - 1, Math.floor((state.time / dur) * total));
+    if (f === s.frame) return;
+    s.frame = f;
     applySheetFrame();
     syncSheetUI();
   }
@@ -2380,6 +2597,112 @@ void main() {
     });
   }
 
+  /* ---- spritemaps de Adobe Animate (Animation.json + spritemapN.json + PNG) ---- *
+   * Cada cuadro se dibuja desde el atlas, así que el lienzo recibe el cuadro ya
+   * armado, igual que con el recorte de un spritesheet Sparrow.
+   */
+
+  /** Animaciones completas del atlas; las piezas sueltas solo si no hay otra cosa. */
+  function atlasAnims(atlas) {
+    const all = atlas.getAnimations();
+    const keep = all.filter((a) => a.group !== 'part');
+    // una etiqueta y el símbolo "Animations/Nombre" son la misma animación: queda la primera
+    const seen = new Set();
+    return (keep.length ? keep : all).filter((a) => {
+      const key = String(a.name || '').split('/').pop().trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  /** Arma la hoja a partir del atlas: tamaño de lienzo = caja de cada animación. */
+  function applyAtlas(atlas, name) {
+    const list = atlasAnims(atlas);
+    if (!list.length) throw new Error('El spritemap no tiene animaciones visibles.');
+
+    const anims = list.map((a) => {
+      const box = atlas.getBounds(a) || [0, 0, 1, 1];
+      const ox = Math.floor(box[0]);
+      const oy = Math.floor(box[1]);
+      return {
+        name: a.name || 'animación',
+        tl: a.tl,
+        start: a.start,
+        ox: ox,
+        oy: oy,
+        cellW: clamp(Math.ceil(box[2]) - ox, 16, 2048),
+        cellH: clamp(Math.ceil(box[3]) - oy, 16, 2048),
+        frames: Array.from({ length: a.duration }, (_, i) => ({ frame: i, n: i, at: i }))
+      };
+    });
+
+    const sheet = {
+      image: null,
+      atlas: atlas,
+      name: name || 'spritemap',
+      frames: [],
+      anims: anims,
+      animsKey: anims.map((a) => a.name).join('\n'),
+      anim: 0,
+      frame: 0,
+      cellW: anims[0].cellW,
+      cellH: anims[0].cellH
+    };
+    const prev = state.sheet;
+    state.sheet = sheet;
+    if (prev && prev.atlas && prev.atlas !== atlas && prev.atlas.dispose) prev.atlas.dispose();
+
+    applySheetFrame();
+    syncSheetUI();
+    setCanvasSize(sheet.cellW, sheet.cellH);
+    refreshImageTexture();
+    // el FPS de la animación se usa tal cual, como pide el atlas
+    $('expFps').value = String(clamp(Math.round(atlas.fps) || 24, 1, 60));
+    syncExportToSheet();
+    updateExportInfo();
+    setTime(0); // la hoja arranca en el cuadro 0 y el timeline también
+    syncAnimationUI();
+
+    $('imageInfo').textContent = sheet.name + ' — spritemap · ' + anims.length +
+      (anims.length === 1 ? ' animación · ' : ' animaciones · ') + 'lienzo ' + sheet.cellW + '×' + sheet.cellH;
+    checkShaderAlpha();
+    requestRender();
+  }
+
+  /** Carga un spritemap: Animation.json + spritemapN.json + PNG, juntos o desde una carpeta. */
+  function loadSpritemapFiles(files) {
+    const api = window.FunkyAtlas;
+    if (!api) {
+      $('imageInfo').textContent = 'No se cargó spritemap.js: no se pueden leer spritemaps.';
+      return;
+    }
+    const entries = Array.from(files || []).map((f) => ({
+      path: String(f.webkitRelativePath || f.name || '').replace(/\\/g, '/'),
+      blob: async () => f
+    }));
+    if (!entries.length) return;
+    $('imageInfo').textContent = 'Leyendo el spritemap…';
+    api.findBundles(entries).then((bundles) => {
+      if (!bundles.length) {
+        $('imageInfo').textContent = 'No encontré un spritemap. Hacen falta Animation.json, ' +
+          'spritemapN.json y su PNG: cargalos juntos o elegí la carpeta.';
+        return;
+      }
+      const bundle = bundles.find((b) => b.anim) || bundles[0];
+      return api.loadBundle(bundle).then((atlas) => {
+        try {
+          applyAtlas(atlas, bundle.name || 'spritemap');
+        } catch (err) {
+          if (atlas.dispose) atlas.dispose();
+          throw err;
+        }
+      });
+    }).catch((err) => {
+      $('imageInfo').textContent = 'Spritemap: ' + ((err && err.message) || err);
+    });
+  }
+
   function loadFragFile(file) {
     if (!file) return;
     const reader = new FileReader();
@@ -2393,6 +2716,53 @@ void main() {
       applyShader(text, file.name);
     };
     reader.readAsText(file);
+  }
+
+  /** Estado del .vert en el panel 1. */
+  function syncVertUI() {
+    const info = $('vertInfo');
+    const row = $('clearVertRow');
+    if (!info || !row) return;
+    const on = !!state.vertSource;
+    info.hidden = !on;
+    info.textContent = on
+      ? 'Vertex shader: ' + state.vertName + '. Sus uniforms y atributos se conectan solos.'
+      : 'Sin .vert: el shader se dibuja sobre un quad de pantalla completa.';
+    row.hidden = !on;
+  }
+
+  /** Carga un .vert de OpenFL y recompila el .frag con él. */
+  function loadVertFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const prevSrc = state.vertSource;
+      const prevName = state.vertName;
+      state.vertSource = text;
+      state.vertName = file.name;
+      syncVertUI();
+      if (!applyShader(state.source || $('fragSource').value, state.shaderLabel)) {
+        // El .vert no compila con este .frag: se vuelve al anterior y se avisa.
+        const err = $('shaderStatus').textContent;
+        state.vertSource = prevSrc;
+        state.vertName = prevName;
+        syncVertUI();
+        applyShader(state.source || $('fragSource').value, state.shaderLabel);
+        $('shaderStatus').className = 'status err';
+        $('shaderStatus').textContent = 'No se pudo usar ' + file.name + ': ' + err;
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  /** Vuelve al quad de pantalla completa. */
+  function clearVert() {
+    if (!state.vertSource) return;
+    state.vertSource = null;
+    state.vertName = '';
+    syncVertUI();
+    applyShader(state.source || $('fragSource').value, state.shaderLabel);
   }
 
   /* ---- presets propios, guardados en el navegador (localStorage) ---- */
@@ -2622,16 +2992,129 @@ void main() {
     return webpPromise;
   }
 
-  /** ANIM chunk: 4 bytes de color de fondo + 2 bytes de repeticiones (0 = infinito). */
-  function setLoopCount(bytes, loop) {
-    for (let i = 0; i + 14 < bytes.length; i++) {
-      if (bytes[i] === 0x41 && bytes[i + 1] === 0x4e && bytes[i + 2] === 0x49 && bytes[i + 3] === 0x4d) {
-        bytes[i + 12] = loop & 0xff;
-        bytes[i + 13] = (loop >> 8) & 0xff;
-        return true;
-      }
+  /* ---- WebP animado propio: un cuadro por vez ----
+     `encodeAnimation` de libwebp en WebAssembly pide todos los cuadros RGBA en el
+     heap (tope de 2 GB): una animación larga no entra. Acá cada cuadro se codifica
+     solo y se copia al contenedor animado, así la memoria no crece con la cantidad
+     de cuadros. */
+
+  function writeU24(arr, off, value) {
+    arr[off] = value & 0xff;
+    arr[off + 1] = (value >> 8) & 0xff;
+    arr[off + 2] = (value >> 16) & 0xff;
+  }
+
+  /** ¿El cuadro trae canal alfa? (chunk ALPH después de la cabecera de 16 bytes) */
+  function frameHasAlpha(frame) {
+    const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    let p = 16;
+    while (p + 8 <= frame.length) {
+      if (frame[p] === 0x41 && frame[p + 1] === 0x4c && frame[p + 2] === 0x50 && frame[p + 3] === 0x48) return true;
+      const size = dv.getUint32(p + 4, true);
+      p += 8 + size + (size & 1);
     }
     return false;
+  }
+
+  /**
+   * Codifica un cuadro RGBA y devuelve lo que va dentro del ANMF:
+   * 16 bytes de cabecera (posición, tamaño, duración, flags) + datos comprimidos.
+   * libwebp recorta el cuadro a su contenido y guarda la posición: se respeta.
+   */
+  async function encodeWebpFrame(mod, rgba, W, H, quality, durationMs) {
+    const vec = new mod.VectorWebPAnimationFrame();
+    const conf = { lossless: 0, quality: quality };
+    let bytes;
+    try {
+      vec.resize(1, { duration: 40, data: new Uint8Array(4), config: conf, has_config: true });
+      vec.set(0, { duration: 40, data: rgba, config: conf, has_config: true });
+      bytes = await mod.encodeAnimation(W, H, true, vec);
+    } finally {
+      try { vec.delete(); } catch (e) { /* noop */ }
+    }
+    if (!bytes || !bytes.length) throw new Error('libwebp no pudo codificar un cuadro.');
+
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const still = [];
+    let p = 12;
+    while (p + 8 <= bytes.length) {
+      const size = dv.getUint32(p + 4, true);
+      const id = String.fromCharCode(bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]);
+      if (id === 'ANMF') {
+        if (size < 17 || p + 8 + size > bytes.length) break;
+        // se copia la cabecera tal cual: trae el recorte y la posición del cuadro
+        const frame = bytes.slice(p + 8, p + 8 + size);
+        writeU24(frame, 12, durationMs);
+        // borrar el cuadro después de mostrarlo: no queda nada del anterior
+        frame[15] = 0x03;
+        return frame;
+      }
+      // con un solo cuadro libwebp puede devolver un WebP suelto: se juntan sus chunks
+      if (id === 'ALPH' || id === 'VP8 ' || id === 'VP8L') {
+        still.push(bytes.slice(p, Math.min(bytes.length, p + 8 + size + (size & 1))));
+      }
+      p += 8 + size + (size & 1);
+    }
+    if (!still.length) throw new Error('libwebp no pudo codificar un cuadro.');
+
+    // WebP suelto: el cuadro ocupa el lienzo entero, sin recorte
+    const data = new Uint8Array(still.reduce((n, c) => n + c.length, 0));
+    let off = 0;
+    for (const c of still) { data.set(c, off); off += c.length; }
+    const frame = new Uint8Array(16 + data.length);
+    writeU24(frame, 0, 0);      // x
+    writeU24(frame, 3, 0);      // y
+    writeU24(frame, 6, W - 1);  // ancho - 1
+    writeU24(frame, 9, H - 1);  // alto - 1
+    writeU24(frame, 12, durationMs);
+    frame[15] = 0x03;           // sin mezcla + borrar al terminar
+    frame.set(data, 16);
+    return frame;
+  }
+
+  /** Contenedor WebP animado que se arma cuadro por cuadro. */
+  function webpAnimMuxer(W, H) {
+    const parts = [];
+    let alpha = false;
+    let total = 12 + 18 + 14; // RIFF + VP8X + ANIM
+
+    return {
+      get frames() { return parts.length; },
+
+      async add(mod, rgba, durationMs, quality) {
+        const frame = await encodeWebpFrame(mod, rgba, W, H, quality, Math.max(1, Math.round(durationMs)));
+        if (!alpha && frameHasAlpha(frame)) alpha = true;
+        const pad = frame.length & 1;
+        const chunk = new Uint8Array(8 + frame.length + pad);
+        chunk.set([0x41, 0x4e, 0x4d, 0x46], 0); // ANMF
+        new DataView(chunk.buffer).setUint32(4, frame.length + pad, true);
+        chunk.set(frame, 8);
+        parts.push(chunk);
+        total += chunk.length;
+      },
+
+      finish() {
+        if (!parts.length) return null;
+        const vp8x = new Uint8Array(18);
+        vp8x.set([0x56, 0x50, 0x38, 0x58], 0); // VP8X
+        new DataView(vp8x.buffer).setUint32(4, 10, true);
+        vp8x[8] = 0x02 | (alpha ? 0x10 : 0); // animación (+ alfa si algún cuadro lo tiene)
+        writeU24(vp8x, 12, W - 1);
+        writeU24(vp8x, 15, H - 1);
+
+        const anim = new Uint8Array(14);
+        anim.set([0x41, 0x4e, 0x49, 0x4d], 0); // ANIM
+        new DataView(anim.buffer).setUint32(4, 6, true);
+        // fondo transparente y 0 repeticiones (infinito): esos 6 bytes ya son cero
+
+        const head = new Uint8Array(12);
+        head.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+        new DataView(head.buffer).setUint32(4, total - 8, true);
+        head.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
+
+        return new Blob([head, vp8x, anim].concat(parts), { type: 'image/webp' });
+      }
+    };
   }
 
   /* ---- ZIP propio (método «store»: los WebP ya vienen comprimidos) ---- */
@@ -2736,25 +3219,8 @@ void main() {
     const prevSheetFrame = anim ? state.sheet.frame : 0;
     const quality = WEBP_QUALITY;
 
-    // El codificador vive en un heap de WebAssembly de 2 GB y ocupa ~3× el RGBA
-    // de los cuadros: con lienzos grandes hay que avisar antes de intentarlo.
-    const perFrame = state.W * state.H * 4;
-    const budget = 480 * 1024 * 1024;
-    if (perFrame * count > budget) {
-      const maxFrames = Math.max(1, Math.floor(budget / perFrame));
-      const halfW = Math.max(64, Math.round(state.W / 2));
-      const halfH = Math.max(64, Math.round(state.H / 2));
-      status.className = 'status err';
-      status.textContent = 'No entra en memoria: ' + count + ' cuadros de ' + state.W + '×' + state.H +
-        ' (' + Math.round((perFrame * count) / 1048576) + ' MB de RGBA) pasan el límite del codificador WebP ' +
-        '(WebAssembly, 2 GB). A este tamaño entran ~' + maxFrames + ' cuadros (' +
-        (maxFrames / fps).toFixed(1) + ' s a ' + fps + ' fps). Bajá la duración o los FPS, ' +
-        'o usá un lienzo más chico (por ejemplo ' + halfW + '×' + halfH + ').';
-      return;
-    }
-
     state.exporting = true;
-    state.playing = false;
+    setPlaying(false); // exportar frena la hoja y el timeline a la vez
     btn.disabled = true;
     $('exportPng').disabled = true;
     bar.style.width = '0%';
@@ -2764,19 +3230,11 @@ void main() {
       status.textContent = 'Preparando el codificador WebP (libwebp en WebAssembly)…';
       const mod = await loadWebP();
 
+      // Cada cuadro se codifica y se guarda comprimido: la memoria no depende
+      // de la cantidad de cuadros, así que una animación larga sí entra.
+      const mux = webpAnimMuxer(state.W, state.H);
       status.textContent = 'Renderizando 0/' + count + ' cuadros…';
       const frameMs = 1000 / fps;
-      // Cada cuadro se pasa al codificador y se suelta: así no hay dos copias
-      // gigantes en memoria (importante con lienzos de 2000×2000).
-      // `resize` antes de cargar evita que el vector se reubique copiando cada
-      // cuadro de 2000×2000 una y otra vez (eso era lo que agotaba la memoria).
-      const vec = new mod.VectorWebPAnimationFrame();
-      vec.resize(count, {
-        duration: Math.round(frameMs),
-        data: new Uint8Array(4),
-        config: { lossless: 0, quality: quality },
-        has_config: true
-      });
       for (let i = 0; i < count; i++) {
         const t = (i / fps) * state.speed;
         if (anim) {
@@ -2787,32 +3245,22 @@ void main() {
             applySheetFrame();
           }
         }
-        vec.set(i, {
-          duration: Math.round(frameMs),
-          data: grabFrame(t),
-          config: { lossless: 0, quality: quality },
-          has_config: true
-        });
+        await mux.add(mod, grabFrame(t), frameMs, quality);
         if (i % 3 === 0 || i === count - 1) {
-          bar.style.width = ((i + 1) / count) * 55 + '%';
+          bar.style.width = ((i + 1) / count) * 90 + '%';
           status.textContent = 'Renderizando ' + (i + 1) + '/' + count + ' cuadros…';
           await new Promise((r) => setTimeout(r, 0));
         }
       }
 
-      status.textContent = 'Codificando WebP animado…';
-      await new Promise((r) => setTimeout(r, 20));
-      const out = mod.encodeAnimation(state.W, state.H, true, vec);
-      try { vec.delete(); } catch (e) { /* noop */ }
-
-      if (!out || !out.length) {
-        throw new Error('libwebp no pudo codificar ' + count + ' cuadros de ' + state.W + '×' + state.H +
-          ' (se quedó sin memoria). Probá con menos FPS o duración, o con un lienzo más chico.');
+      status.textContent = 'Armando el WebP animado…';
+      await new Promise((r) => setTimeout(r, 0));
+      const blob = mux.finish();
+      if (!blob) {
+        throw new Error('libwebp no pudo codificar ' + count + ' cuadros de ' + state.W + '×' + state.H + '.');
       }
-      setLoopCount(out, 0); // 0 = repetición infinita
 
       bar.style.width = '100%';
-      const blob = new Blob([out], { type: 'image/webp' });
       const slug = anim
         ? String(anim.name).trim().replace(/[^\w\-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase()
         : '';
@@ -2860,7 +3308,7 @@ void main() {
     const frameMs = Math.round(1000 / fps);
 
     state.exporting = true;
-    state.playing = false;
+    setPlaying(false); // exportar frena la hoja y el timeline a la vez
     $('exportPng').disabled = true;
     $('exportWebp').disabled = true;
     $('exportZip').disabled = true;
@@ -2875,18 +3323,7 @@ void main() {
         setSheetAnim(a); // el lienzo toma el cuadro más grande de esta animación
         const anim = sheetAnimInfo();
         const count = Math.max(1, Math.round(anim.dur * fps));
-        // mismo límite de memoria que la exportación de una sola animación
-        if (state.W * state.H * 4 * count > 420 * 1024 * 1024) {
-          throw new Error('"' + anim.name + '": ' + count + ' cuadros de ' + state.W + '×' + state.H +
-            ' pasan el límite del codificador. Bajá los FPS.');
-        }
-        const vec = new mod.VectorWebPAnimationFrame();
-        vec.resize(count, {
-          duration: frameMs,
-          data: new Uint8Array(4),
-          config: { lossless: 0, quality: quality },
-          has_config: true
-        });
+        const mux = webpAnimMuxer(state.W, state.H);
         for (let i = 0; i < count; i++) {
           const t = (i / fps) * state.speed;
           const f = sheetFrameAt(i, fps, anim);
@@ -2894,12 +3331,7 @@ void main() {
             state.sheet.frame = f;
             applySheetFrame();
           }
-          vec.set(i, {
-            duration: frameMs,
-            data: grabFrame(t),
-            config: { lossless: 0, quality: quality },
-            has_config: true
-          });
+          await mux.add(mod, grabFrame(t), frameMs, quality);
           if (i % 3 === 0 || i === count - 1) {
             bar.style.width = (((a + (i + 1) / count) / total) * 90).toFixed(1) + '%';
             status.textContent = 'Animación ' + (a + 1) + '/' + total + ' · ' + anim.name +
@@ -2907,17 +3339,15 @@ void main() {
             await new Promise((r) => setTimeout(r, 0));
           }
         }
-        const out = mod.encodeAnimation(state.W, state.H, true, vec);
-        try { vec.delete(); } catch (e) { /* noop */ }
-        if (!out || !out.length) {
-          throw new Error('libwebp no pudo codificar "' + anim.name + '". Probá menos FPS o un lienzo más chico.');
+        const blob = mux.finish();
+        if (!blob) {
+          throw new Error('libwebp no pudo codificar "' + anim.name + '".');
         }
-        setLoopCount(out, 0); // 0 = repetición infinita
         const base = fileSlug(anim.name);
         let name = base;
         for (let n = 2; used.has(name); n++) name = base + '-' + n;
         used.add(name);
-        files.push({ name: name + '.webp', bytes: out });
+        files.push({ name: name + '.webp', bytes: new Uint8Array(await blob.arrayBuffer()) });
         await new Promise((r) => setTimeout(r, 0));
       }
 
@@ -3468,7 +3898,7 @@ void main() {
     const dt = state.lastTs ? Math.min(0.12, (now - state.lastTs) / 1000) : 0;
     state.lastTs = now;
 
-    if (state.playing && !state.exporting && state.hasTime) {
+    if (state.playing && !state.exporting && timeActive()) {
       const dur = tlDur();
       state.time += dt * state.speed;
       // la vista da la vuelta en la duración de exportación (lo mismo que se exporta)
@@ -3534,6 +3964,13 @@ void main() {
     });
 
     $('openFrag').addEventListener('click', () => $('fragFile').click());
+    $('openVert').addEventListener('click', () => $('vertFile').click());
+    $('vertFile').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) loadVertFile(f);
+      e.target.value = '';
+    });
+    $('clearVert').addEventListener('click', clearVert);
     $('fragFile').addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
       if (f) loadFragFile(f);
@@ -3548,21 +3985,26 @@ void main() {
     });
 
     $('openSheet').addEventListener('click', () => $('sheetFile').click());
+    $('openSpritemap').addEventListener('click', () => $('spritemapFile').click());
+    $('spritemapFile').addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length) loadSpritemapFiles(e.target.files);
+      e.target.value = '';
+    });
     $('sheetFile').addEventListener('change', (e) => {
       if (e.target.files && e.target.files.length) loadSheetFiles(e.target.files);
       e.target.value = '';
     });
     $('sheetAnim').addEventListener('change', (e) => setSheetAnim(Number(e.target.value)));
     $('sheetFrame').addEventListener('input', (e) => {
-      // al elegir un cuadro a mano la animación se queda quieta en ese cuadro
-      if (state.sheet) state.sheet.playing = false;
-      setSheetFrame(Number(e.target.value));
+      // el cuadro se lee antes de frenar: syncSheetUI vuelve a escribir el slider
+      const cuadro = Number(e.target.value);
+      // al elegir un cuadro a mano se frena todo, igual que el botón del timeline
+      if (state.sheet) setPlaying(false);
+      setSheetFrame(cuadro);
     });
     $('sheetPlay').addEventListener('click', () => {
       if (!state.sheet) return;
-      state.sheet.playing = !state.sheet.playing;
-      state.sheet.acc = 0;
-      syncSheetUI();
+      togglePlay();
     });
 
     $('clearImage').addEventListener('click', () => {
@@ -3604,24 +4046,23 @@ void main() {
       requestRender();
     });
 
-    $('imgBlend').addEventListener('change', (e) => {
-      state.imageBlend = e.target.value;
+    $('keyBg').addEventListener('change', (e) => {
+      state.key.on = e.target.checked;
       refreshImageTexture();
+      requestRender();
+    });
+    $('keyColor').addEventListener('input', (e) => {
+      state.key.color = e.target.value;
+      if (state.key.on) refreshImageTexture();
       requestRender();
     });
 
     $('bgMode').addEventListener('change', (e) => {
       state.output.bg = e.target.value;
-      if (state.image && IMG_BLEND_OPS[state.imageBlend]) refreshImageTexture();
       requestRender();
     });
     $('bgColor').addEventListener('input', (e) => {
       state.output.color = e.target.value;
-      if (state.image && IMG_BLEND_OPS[state.imageBlend]) refreshImageTexture();
-      requestRender();
-    });
-    $('blendMode').addEventListener('change', (e) => {
-      state.output.blend = e.target.value;
       requestRender();
     });
     $('alphaMode').addEventListener('change', (e) => {
@@ -3658,12 +4099,17 @@ void main() {
       stage.classList.remove('dragover');
       const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
       if (!files.length) return;
+      if (files.some((f) => /\.json$/i.test(f.name || ''))) {
+        loadSpritemapFiles(files);
+        return;
+      }
       if (files.some((f) => /\.xml$/i.test(f.name || '') || /xml/i.test(f.type || ''))) {
         loadSheetFiles(files);
         return;
       }
       const f = files[0];
       if (/^image\//.test(f.type)) loadImageFile(f);
+      else if (/\.vert$/i.test(f.name || '')) loadVertFile(f);
       else loadFragFile(f);
     });
 
@@ -3689,11 +4135,18 @@ void main() {
     $('imageFile').click();
   }
 
+  /** Un solo estado de reproducción: shader, timeline y cuadro de la hoja. */
+  function setPlaying(on) {
+    if (state.playing === !!on) return;
+    state.playing = !!on;
+    syncAnimationUI();
+    syncSheetUI();
+    requestRender();
+  }
+
   function togglePlay() {
-    if (!state.hasTime) return;
-    state.playing = !state.playing;
-    $('playBtn').textContent = state.playing ? 'Pausa' : 'Play';
-    $('playBtn').classList.toggle('primary', !state.playing);
+    if (!timeActive()) return;
+    setPlaying(!state.playing);
   }
 
   /* ================================================================ *
@@ -3702,7 +4155,7 @@ void main() {
 
   /* Aviso al cerrar: el proyecto vive solo en esta pestaña, nada se guarda solo.
      Controles de vista (tiempo, zoom, nombre del preset) no disparan el aviso. */
-  const UNLOAD_IGNORE = /^(presetName|tlZoom|time|speed|sheetFrame|fragFile|imageFile|sheetFile)$/;
+  const UNLOAD_IGNORE = /^(presetName|tlZoom|time|speed|sheetFrame|fragFile|vertFile|imageFile|sheetFile|spritemapFile)$/;
   let dirty = false;
 
   function guardUnload() {
@@ -3738,7 +4191,7 @@ void main() {
     $('fragSource').addEventListener('input', renderFragHighlight);
     $('fragSource').addEventListener('scroll', syncFragScroll);
     syncOutputUI();
-    $('imgBlend').value = state.imageBlend;
+    syncVertUI();
     refreshPresetSelect('fire');
     loadPreset('fire');
     syncTimeline();
@@ -3748,6 +4201,7 @@ void main() {
   // expuesto para pruebas automáticas desde la consola
   window.ShaderStudio = {
     state: state, grabFrame: grabFrame, exportWebp: exportWebp, applyShader: applyShader,
+    loadVertFile: loadVertFile, clearVert: clearVert, preprocessVert: preprocessVert, vertVaryingList: vertVaryingList,
     timeline: { setKey: tlSetKey, sample: tlSample, sync: syncTimeline, draw: drawTimeline },
     preprocess: preprocess, fixIntFloatMix: fixIntFloatMix, collectTypes: collectTypes, tokenize: tokenize,
     highlightGlsl: highlightGlsl,
@@ -3757,7 +4211,8 @@ void main() {
       parse: parseSheetXml, apply: applySheet, setAnim: setSheetAnim, setFrame: setSheetFrame,
       tick: sheetTick, frameAt: sheetFrameAt, info: sheetAnimInfo
     },
-    loadWebP: loadWebP
+    loadWebP: loadWebP,
+    spritemap: { load: loadSpritemapFiles, apply: applyAtlas, anims: atlasAnims }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

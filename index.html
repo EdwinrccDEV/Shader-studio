@@ -12,10 +12,10 @@
 <header class="top">
   <div class="brand">
     <h1>Shader <span>Studio</span></h1>
-    <em>shaders de Friday Night Funkin' (.frag) → PNG y WebP animado</em>
+    <em>shaders de Friday Night Funkin' (.frag / .vert) → PNG y WebP animado</em>
   </div>
   <div class="spacer"></div>
-  <div class="tip">Arrastrá <kbd>.frag</kbd>, imagen o spritesheet (XML + PNG) · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá para mover</div>
+  <div class="tip">Arrastrá <kbd>.frag</kbd> / <kbd>.vert</kbd>, imagen, spritesheet (XML + PNG) o spritemap (JSON + PNG) · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá para mover</div>
 </header>
 
 <main class="app">
@@ -85,6 +85,15 @@
             <label>&nbsp;</label>
             <button type="button" id="openFrag">Cargar .frag…</button>
           </div>
+          <div class="field" hidden>
+            <label>&nbsp;</label>
+            <button type="button" class="ghost small" id="openVert" title="Vertex shader de escenario de OpenFL (openfl_Position, openfl_Matrix…) — se combina con el .frag actual">Cargar .vert…</button>
+          </div>
+        </div>
+
+        <div class="hint" id="vertInfo" hidden>Sin .vert: el shader se dibuja sobre un quad de pantalla completa.</div>
+        <div class="row" id="clearVertRow" hidden>
+          <button type="button" class="ghost small" id="clearVert">Quitar .vert y volver al quad normal</button>
         </div>
 
         <div class="row split">
@@ -138,8 +147,11 @@
         <div class="row">
           <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG del spritesheet">Cargar spritesheet (XML + PNG)…</button>
         </div>
+        <div class="row">
+          <button type="button" class="ghost small" id="openSpritemap" title="Animation.json + spritemapN.json + PNG de Adobe Animate (el formato de Codename Engine y de Psych con flxanimate)">Cargar spritemap (JSON + PNG)…</button>
+        </div>
         <div class="hint">
-          Con el XML se muestra <strong>un cuadro a la vez</strong>: el lienzo dibuja solo el recorte elegido.
+          Con el XML o el spritemap se muestra <strong>un cuadro a la vez</strong>: el lienzo dibuja solo el recorte o el cuadro elegido.
         </div>
         <div class="sheet-panel" id="sheetPanel" hidden>
           <div class="field">
@@ -154,25 +166,6 @@
             <button type="button" class="ghost small" id="sheetPlay">Pausar</button>
           </div>
           <div class="hint warn">⚠ El WebP exporta <b>solo la animación elegida</b>, no la hoja ni las demás.</div>
-        </div>
-        <div class="field">
-          <label for="imgBlend">Mezcla de la imagen</label>
-          <select id="imgBlend">
-            <option value="normal" selected>Normal</option>
-            <option value="add">Añadir (glow)</option>
-            <option value="screen">Pantalla</option>
-            <option value="multiply">Multiplicar</option>
-            <option value="lighten">Aclarar</option>
-            <option value="darken">Oscurecer</option>
-            <option value="overlay">Superponer</option>
-            <option value="difference">Diferencia</option>
-            <option value="luma">Quitar fondo negro (alfa = brillo)</option>
-            <option value="lumaInv">Quitar fondo blanco (alfa = oscuridad)</option>
-          </select>
-        </div>
-        <div class="hint" id="imgBlendHint">
-          <strong>Quitar fondo negro</strong> deja transparente lo oscuro; <strong>Pantalla</strong> y
-          <strong>Añadir</strong> también. Los demás usan el fondo del panel 5.
         </div>
         <div class="hint">
           Los que leen <code>bitmap</code> (como <em>Glitch</em>) necesitan imagen; los demás
@@ -248,22 +241,21 @@
             <input type="color" id="bgColor" value="#000000" />
           </div>
         </div>
-        <div class="grid2">
-          <div class="field">
-            <label for="blendMode">Mezcla</label>
-            <select id="blendMode">
-              <option value="normal">Normal</option>
-              <option value="additive">Aditivo (glow)</option>
-              <option value="screen">Pantalla</option>
-            </select>
+        <div class="field">
+          <label for="keyBg">Remover fondo de la imagen</label>
+          <div class="key-row">
+            <input type="checkbox" id="keyBg" title="Activa o desactiva remover el color elegido" />
+            <input type="color" id="keyColor" value="#000000" title="Color del fondo a quitar" />
+            <span class="hint">Quita el color elegido y deja el resto igual.</span>
           </div>
-          <div class="field">
-            <label for="alphaMode">Canal alfa</label>
-            <select id="alphaMode">
-              <option value="shader">Del shader</option>
-              <option value="luma">Desde el brillo</option>
-            </select>
-          </div>
+        </div>
+        <div class="field">
+          <label for="alphaMode">Canal alfa</label>
+          <select id="alphaMode">
+            <option value="shader">Del shader</option>
+            <option value="source">Del cuadro (recorta al sprite)</option>
+            <option value="luma">Desde el brillo</option>
+          </select>
         </div>
         <div class="field">
           <label for="alphaBoost">Intensidad del alfa <span class="val" id="alphaBoostOut">1.00×</span></label>
@@ -293,7 +285,7 @@
           </div>
           <div class="field">
             <label for="expFrames">Cuadros</label>
-            <input type="number" id="expFrames" min="1" max="999" step="1" value="48" />
+            <input type="number" id="expFrames" min="1" max="6000" step="1" value="48" />
           </div>
         </div>
         <div class="row">
@@ -314,13 +306,17 @@
 <footer class="foot">
   Los <code>.frag</code> se compilan tal cual vienen de Flixel/OpenFL: <code>#pragma header</code>,
   <code>openfl_TextureCoordv</code>, <code>flixel_texture2D</code>, <code>iTime</code> y
-  <code>bitmap</code> se resuelven solos. Todo se procesa localmente.
+  <code>bitmap</code> se resuelven solos. Los <code>.vert</code> de escenario de OpenFL
+  (<code>openfl_Position</code>, <code>openfl_Matrix</code>, <code>openfl_TextureCoord</code>) también. Todo se procesa localmente.
 </footer>
 
 <input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />
+<input type="file" id="vertFile" accept=".vert,.glsl,.txt,text/plain" hidden />
 <input type="file" id="imageFile" accept="image/*" hidden />
 <input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,image/*" multiple hidden />
+<input type="file" id="spritemapFile" accept=".json,application/json,image/*" multiple hidden />
 
+<script src="spritemap.js" defer></script>
 <script src="app.js" defer></script>
 </body>
 </html>
