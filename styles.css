@@ -1,5 +1,4 @@
-/* Estética "Funky Maker": bloques planos y cuadrados, sin sombras ni adornos.
-   Tema oscuro por defecto. */
+/* Estilos de Shader Studio. */
 
 @font-face {
   font-family: "Accidental Presidency";
@@ -166,7 +165,7 @@ body {
 
 h1, h2 { margin: 0; font-size: 17px; font-weight: 400; }
 
-/* ---------- encabezado ---------- */
+/* encabezado */
 header.top {
   display: flex;
   align-items: center;
@@ -192,7 +191,7 @@ header.top {
 .brand em { letter-spacing: 0.4px; }
 .spacer { flex: 1; }
 
-/* ---------- layout ---------- */
+/* layout */
 .app {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 400px;
@@ -202,7 +201,7 @@ header.top {
 }
 @media (max-width: 1020px) { .app { grid-template-columns: minmax(0, 1fr); } }
 
-/* ---------- lienzo ---------- */
+/* lienzo */
 .stage-col {
   position: sticky;
   top: 10px;
@@ -239,7 +238,7 @@ header.top {
 }
 .stage canvas.dragging { cursor: grabbing; }
 
-/* controles de la vista (arriba a la derecha del lienzo) */
+/* controles de la vista */
 .stage-tools {
   position: absolute;
   top: 10px;
@@ -302,7 +301,7 @@ header.top {
 .chip.ok b { color: var(--ok); }
 .chip.warn b { color: var(--err); }
 
-/* ---------- bloques (tarjetas) ---------- */
+/* tarjetas */
 .panel-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 section.card {
@@ -379,7 +378,7 @@ section.card > h2 .n {
 }
 .sheet-panel[hidden] { display: none; }
 
-/* ---------- botones (planos) ---------- */
+/* botones */
 button {
   font: inherit;
   font-size: 16px;
@@ -464,7 +463,7 @@ input[type="checkbox"]:checked::after {
   transform: rotate(45deg);
 }
 
-/* deslizadores: riel fino y perilla cuadrada */
+/* deslizadores */
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
@@ -519,7 +518,7 @@ textarea {
   overflow: auto;
 }
 
-/* editor con resaltado: el <pre> de abajo pinta el color, el textarea sólo el cursor */
+/* editor GLSL */
 .editor { position: relative; }
 .editor > textarea {
   position: relative;
@@ -549,7 +548,7 @@ textarea {
   tab-size: 4;
 }
 
-/* tokens del GLSL (los colores vienen de --hl-* de cada tema) */
+/* tokens GLSL */
 .hl-c { color: var(--hl-c); }
 .hl-p { color: var(--hl-p); }
 .hl-k { color: var(--hl-k); }
@@ -573,7 +572,7 @@ textarea {
 .key-row { display: flex; align-items: center; gap: 10px; }
 .key-row .hint { flex: 1; min-width: 0; }
 
-/* parámetros: una fila por uniform */
+/* parámetros */
 #params { display: flex; flex-direction: column; gap: 6px; }
 
 .param {
@@ -746,7 +745,7 @@ details.code pre {
   transition: width 0.1s linear;
 }
 
-/* pantallas angostas: botones más altos, como en el móvil */
+/* pantallas angostas */
 @media (max-width: 620px) {
   body { padding: 0 12px 36px; font-size: 17px; }
   .app { grid-template-columns: minmax(0, 1fr); }

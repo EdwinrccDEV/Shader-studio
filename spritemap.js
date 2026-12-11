@@ -1,13 +1,5 @@
-// Motor de spritemaps (texture atlas de Adobe Animate) de Funkin To Funky.
-// Adaptado de Funky Atlas (atlas-engine.js) para Shader Studio: dibuja cada cuadro del atlas
-// en un canvas y lo entrega al shader como si fuera un sprite suelto.
-//
-// Lee Animation.json + spritemapN.json + imágenes y dibuja cualquier frame en un canvas.
-// Entiende el formato corto (AN/SD), el largo (ANIMATION/SYMBOL_DICTIONARY) y el de
-// Better Texture Atlas (carpeta LIBRARY + metadata.json).
-//
-// Las reglas de reproducción y la tabla de contraste siguen a flxanimate, y la lectura de LIBRARY
-// a FrameForge (ambos MIT, ver LICENSES.txt).
+// Motor de spritemaps (Adobe Animate) para Shader Studio.
+// Basado en flxanimate y FrameForge (MIT, ver LICENSES.txt).
 (function () {
     'use strict';
 
@@ -17,7 +9,7 @@
     const FILTER_CACHE_PIXELS = 24e6;
     const FAR_AWAY = 50000; // piezas basura que Animate deja a millones de píxeles del dibujo
 
-    /** Primer campo presente: cada dato tiene un nombre corto y uno largo según el exportador. */
+    /** Primer campo presente: nombre corto o largo. */
     function pick(obj, ...names) {
         if (obj) for (const n of names) if (obj[n] !== undefined && obj[n] !== null) return obj[n];
         return undefined;
@@ -25,7 +17,7 @@
 
     const list = v => Array.isArray(v) ? v : [];
 
-    // ── Matrices [a, b, c, d, tx, ty] ──────────────────────────────────────
+    // matrices
 
     function mul(A, B) {
         return [
@@ -47,7 +39,7 @@
         return out.every(Number.isFinite) ? out : IDENTITY;
     }
 
-    // ── Color: cada canal es valor * mult + offset ─────────────────────────
+    // color
 
     function readColor(c) {
         if (!c) return null;
@@ -74,7 +66,7 @@
         return out;
     }
 
-    /** Aplica primero el color del hijo y después el del padre. */
+    /** Colorea el canvas (hijo y después padre). */
     function concatColor(parent, child) {
         if (!parent) return child;
         if (!child) return parent;
@@ -93,7 +85,7 @@
         return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
     }
 
-    /** Colorea un canvas ya dibujado (todo salvo el alfa simple, que se aplica al pegarlo). */
+    /** Colorea un canvas ya dibujado. */
     function applyColorToCanvas(canvas, color) {
         const ctx = canvas.getContext('2d');
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -110,14 +102,14 @@
         ctx.putImageData(img, 0, 0);
     }
 
-    // ── Filtros ────────────────────────────────────────────────────────────
+    // filtros
 
     const FILTER_NAMES = {
         BlurFilter: 'BLF', GlowFilter: 'GF', DropShadowFilter: 'DSF', AdjustColorFilter: 'ACF',
         BevelFilter: 'BF', GradientGlowFilter: 'GGF', GradientBevelFilter: 'GBF',
     };
 
-    /** Los filtros vienen como objeto {BLF: {...}} o como lista [{N: 'BLF', ...}]. */
+    /** Filtros: {BLF: {...}} o [{N: "BLF"}] */
     function readFilters(F) {
         if (!F) return null;
         const raw = Array.isArray(F) ? F.map(f => [pick(f, 'N', 'name'), f]) : Object.entries(F);
@@ -144,7 +136,7 @@
         return out.length ? out : null;
     }
 
-    /** Píxeles que un filtro puede pintar fuera del dibujo. Más allá de ~2,5 sigmas ya no se ve nada. */
+    /** Píxeles que un filtro puede pintar fuera del dibujo. */
     function filterReach(filters, scale) {
         let x = 0, y = 0;
         for (const f of filters) {
@@ -156,7 +148,7 @@
         return [Math.ceil(x), Math.ceil(y)];
     }
 
-    /** Desenfoque de caja repetido, como el de Flash. data tiene `ch` valores por píxel. */
+    /** Desenfoque de caja repetido. data tiene ch valores por píxel. */
     function boxBlur(data, w, h, ch, bx, by, quality) {
         let src = data, dst = new Float32Array(data.length);
         const run = (count, lines, step, lineStep, size, pass) => {
@@ -197,7 +189,7 @@
         const k = (cv > 0 ? CONTRAST[cv] : cv / 100) + 1;
         const kOff = 63.5 * (1 - k);
         const s = f.saturation > 0 ? 1 + 3 * f.saturation / 100 : 1 + f.saturation / 100;
-        // Matriz estándar de rotación de tono (la de feColorMatrix hueRotate).
+        // matriz de rotación de tono
         const a = f.hue * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
         const H = [
             .213 + cos * .787 - sin * .213, .715 - cos * .715 - sin * .715, .072 - cos * .072 + sin * .928,
@@ -230,7 +222,7 @@
         }
     }
 
-    /** Resplandor (GF) y sombra paralela (DSF). */
+    /** Resplandor (GF) y sombra (DSF). */
     function glowImage(d, w, h, f, scale) {
         const dx = f.type === 'DSF' ? Math.round(f.dist * Math.cos(f.angle) * scale) : 0;
         const dy = f.type === 'DSF' ? Math.round(f.dist * Math.sin(f.angle) * scale) : 0;
@@ -247,7 +239,7 @@
             const sa = d[i + 3] / 255;
             let ga = Math.max(0, Math.min(1, a[p] * f.strength)) * f.alpha;
             if (f.inner) ga *= sa; else if (!f.hide) ga *= 1 - sa;
-            // Peso con el que se conserva el dibujo original
+            // peso del dibujo original
             let keep = f.knockout || f.hide ? 0 : sa;
             if (f.inner && keep) keep = sa - ga;
             const oa = keep + ga;
@@ -257,7 +249,7 @@
         }
     }
 
-    // ── Modos de fusión (numeración de OpenFL) ─────────────────────────────
+    // modos de fusión
 
     const BLENDS = {
         0: 'lighter', 2: 'darken', 3: 'difference', 4: 'destination-out', 5: 'hard-light',
@@ -273,7 +265,7 @@
         return b === undefined ? null : (BLENDS[b] || null);
     }
 
-    // ── Líneas de tiempo ───────────────────────────────────────────────────
+    // líneas de tiempo
 
     function readElement(e) {
         const asi = pick(e, 'ASI', 'ATLAS_SPRITE_instance');
@@ -339,7 +331,7 @@
 
     const area = b => b ? (b[2] - b[0]) * (b[3] - b[1]) : 0;
 
-    /** Guarda en una caché limitada por píxeles; se descarta lo que lleva más tiempo sin usarse. */
+    /** Caché limitada por píxeles. */
     function remember(cache, key, value, size, limit) {
         if (cache.map.delete(key)) cache.pixels -= size(value);
         cache.map.set(key, value);
@@ -354,11 +346,7 @@
     const parseJson = text => JSON.parse(text.replace(/^﻿/, ''));
 
     class Atlas {
-        /**
-         * @param anim  Animation.json ya leído
-         * @param maps  [{ json, image }] — uno por cada spritemap
-         * @param extra { library: [{ name, json }], metadata } del formato Better Texture Atlas
-         */
+        /** @param maps [{ json, image }] */
         constructor(anim, maps, extra = {}) {
             const an = pick(anim, 'AN', 'ANIMATION');
             const tl = pick(an, 'TL', 'TIMELINE');
@@ -368,7 +356,7 @@
             for (const { json, image } of maps) {
                 const atlas = pick(json, 'ATLAS', 'atlas');
                 const meta = pick(json, 'meta') || pick(atlas, 'meta') || {};
-                // Con resolución 0.5 la imagen está a la mitad: se dibuja al doble para encajar.
+                // resolución 0.5: se dibuja al doble
                 const scale = 1 / (parseFloat(meta.resolution) || 1);
                 for (const s of list(pick(atlas, 'SPRITES'))) {
                     const sp = s.SPRITE || s;
@@ -397,7 +385,7 @@
             this.missing = this._findMissing();
         }
 
-        /** Libera las imágenes sin esperar al recolector. El atlas ya no se puede volver a dibujar. */
+        /** Libera las imágenes del atlas. */
         dispose() {
             for (const image of new Set([...this.sprites.values()].map(s => s.image))) {
                 if (image && typeof image.close === 'function') image.close(); // ImageBitmap; el canvas del .astc no tiene close
@@ -420,19 +408,14 @@
             return { sprites: [...sprites], symbols: [...symbols], filters: [...filters] };
         }
 
-        // ── Lista de animaciones ───────────────────────────────────────────
+        // lista de animaciones
 
-        /** Elementos que se ven en un frame, sin contar las máscaras. */
+        /** Elementos visibles en un frame (sin máscaras). */
         _elementsAt(tl, frame) {
             return tl.layers.flatMap(l => l.isMask || !l.at[frame] ? [] : l.at[frame].els);
         }
 
-        /**
-         * Devuelve [{ name, kind, tl, start, duration, group }]:
-         *  - 'main':  lo que casi seguro quiere el usuario (va marcado de serie)
-         *  - 'extra': otras animaciones completas
-         *  - 'part':  piezas sueltas (brazos, cabezas...)
-         */
+        /** [{ name, kind, tl, start, duration, group }]: main, extra o part. */
         getAnimations() {
             const out = [], used = new Set();
             const add = (group, kind, name, tl, start, duration) => {
@@ -449,18 +432,18 @@
             for (const l of root.layers) for (const kf of new Set(l.at)) for (const el of kf ? kf.els : []) if (el.symbol !== undefined) rootRefs.add(el.symbol);
             for (const tl of this.symbols.values()) for (const l of tl.layers) for (const kf of new Set(l.at)) for (const el of kf ? kf.els : []) if (el.symbol !== undefined) subRefs.add(el.symbol);
 
-            // 1. Etiquetas de la línea de tiempo
+            // etiquetas de la línea de tiempo
             const labels = root.layers.flatMap(l => l.labels).sort((a, b) => a.start - b.start);
             for (const lb of labels) {
                 if (shown.has(lb.name)) continue;
                 shown.add(lb.name);
                 const els = this._elementsAt(root, lb.start);
-                // Etiqueta de un solo frame sobre un símbolo animado: es un marcador, la animación es el símbolo.
+                // etiqueta de un frame: es un marcador
                 if (lb.duration === 1 && els.length === 1 && len(els[0].symbol) > 1) add('main', 'symbol', lb.name, this.symbols.get(els[0].symbol), 0, len(els[0].symbol));
                 else add('main', 'label', lb.name, root, lb.start, lb.duration);
             }
 
-            // 2. Sin etiquetas: la línea de tiempo es o bien un "muestrario" de símbolos, o bien la propia animación
+            // sin etiquetas: muestrario o la propia animación
             if (!labels.length) {
                 const refs = [...rootRefs].filter(n => len(n) > 0);
                 const animated = refs.filter(n => len(n) > 1);
@@ -475,7 +458,7 @@
                 if (showcase) for (const n of refs) add('main', 'symbol', n, this.symbols.get(n), 0, len(n));
             }
 
-            // 3. El resto, por si hace falta
+            // el resto
             const mainCount = out.length;
             const wholeIsLabel = out.some(a => a.tl === root && a.start === 0 && a.duration === root.length);
             if (!wholeIsLabel) add(mainCount ? 'extra' : 'main', 'timeline', this.name, root, 0, root.length);
@@ -488,7 +471,7 @@
             return out;
         }
 
-        /** Varias animaciones colocadas una al lado de otra, sin tocarse: un muestrario, no un personaje montado. */
+        /** Animaciones sueltas: muestrario, no un personaje. */
         _isGrid(tl) {
             const els = this._elementsAt(tl, 0);
             if (els.length < 4 || els.some(e => e.symbol === undefined)) return false;
@@ -498,7 +481,7 @@
             return touching * 4 <= boxes.length;
         }
 
-        // ── Reproducción ───────────────────────────────────────────────────
+        // reproducción
 
         _childFrame(el, local, length) {
             if (length < 2) return 0;
@@ -509,7 +492,7 @@
             return ((f % length) + length) % length;
         }
 
-        // ── Tamaño ─────────────────────────────────────────────────────────
+        // tamaño
 
         _boxElement(el, local, M, depth) {
             if (isInvisible(el.color)) return null;
@@ -556,12 +539,12 @@
             return box;
         }
 
-        /** Una máscara vacía en ese frame no recorta nada. */
+        /** Máscara vacía: no recorta nada. */
         _maskActive(layer, frame) {
             return !!(layer.mask && layer.mask.at[frame] && layer.mask.at[frame].els.length);
         }
 
-        /** Caja [x0, y0, x1, y1] que contiene todos los frames de la animación, o null si no se ve nada. */
+        /** Caja [x0, y0, x1, y1] de la animación, o null. */
         getBounds(anim) {
             let box = null;
             this.scale = 1;
@@ -569,9 +552,9 @@
             return box;
         }
 
-        // ── Dibujo ─────────────────────────────────────────────────────────
+        // dibujo
 
-        /** Dibuja un frame (absoluto) de la línea de tiempo. (x, y) es el punto que queda en la esquina del canvas. */
+        /** Dibuja un frame de la línea de tiempo. */
         render(canvas, tl, frame, x, y, scale = 1) {
             this.scale = scale;
             const ctx = canvas.getContext('2d');
@@ -592,7 +575,7 @@
             return { canvas, ctx: canvas.getContext('2d', readBack ? { willReadFrequently: true } : undefined), x, y };
         }
 
-        /** Pega un grupo ya dibujado aplicándole color y fusión. */
+        /** Pega un grupo con color y fusión. */
         _paste(out, group, color, blend) {
             let alpha = 1;
             if (color) {
@@ -635,7 +618,7 @@
                 if (L[i].isMask) continue;
                 if (!this._maskActive(L[i], frame)) { this._drawLayer(out, L[i], frame, M, color, depth); continue; }
 
-                // Capas seguidas recortadas por la misma máscara: se dibujan juntas y se recortan una vez.
+                // capas con la misma máscara: se recortan una vez
                 const mask = L[i].mask;
                 let box = null, j = i;
                 for (; j >= 0 && L[j].mask === mask; j--) box = union(box, this._boxLayer(L[j], frame, M, depth));
@@ -680,7 +663,7 @@
             this._paste(out, group, c, el.blend);
         }
 
-        /** Los filtros son lentos y suelen repetirse frame tras frame: se guarda el resultado, aunque cambie de sitio. */
+        /** Los filtros se repiten: se guarda el resultado. */
         _drawFiltered(out, el, local, M, color, depth) {
             const M2 = mul(M, el.m), tl = this.symbols.get(el.symbol);
             if (!tl) return;
@@ -725,7 +708,7 @@
             ctx.drawImage(image, sx, sy, sp.w, sp.h, 0, 0, sp.w, sp.h);
         }
 
-        /** Copia coloreada de un sprite. Se guardan las últimas, porque el mismo color se repite muchos frames. */
+        /** Copia coloreada de un sprite. */
         _tinted(name, sp, color) {
             const rgb = { m: [color.m[0], color.m[1], color.m[2], color.o[3] ? color.m[3] : 1], o: color.o };
             const key = name + '|' + [...rgb.m, ...rgb.o].map(v => Math.round(v * 256)).join();
@@ -742,13 +725,13 @@
         }
     }
 
-    // ── Búsqueda de spritemaps entre los archivos que suelta el usuario ────
+    // búsqueda de spritemaps
 
     const dirOf = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
     const baseOf = path => path.slice(path.lastIndexOf('/') + 1);
     const isImage = path => /\.(png|webp|jpe?g|astc)$/i.test(path);
 
-    /** Abre los ZIP y devuelve una lista plana de { path, blob() }. */
+    /** Abre los ZIP → [{ path, blob() }]. */
     async function expandFiles(files) {
         if (typeof JSZip === 'undefined') throw new Error('zip: este editor no incluye JSZip; elegí los archivos o la carpeta con Animation.json y los PNG.');
         const out = [];
@@ -765,7 +748,7 @@
         return out;
     }
 
-    /** Qué es un JSON con nombre no estándar, mirando solo su principio. */
+    /** Tipo de JSON por su principio. */
     async function sniffJson(entry) {
         const head = await (await entry.blob()).slice(0, 2048).text();
         if (/"(ATLAS|SPRITES)"/.test(head)) return 'map';
@@ -773,7 +756,7 @@
         return null;
     }
 
-    /** Agrupa los archivos por spritemap: [{ name, anim, maps, images, library, metadata }]. */
+    /** Agrupa por spritemap. */
     async function findBundles(entries) {
         const byDir = new Map();
         const bundle = dir => {
@@ -791,7 +774,7 @@
             else if (isImage(name)) bundle(dirOf(e.path)).images.push(e);
             else if (name.endsWith('.json')) unknown.push(e);
         }
-        // Archivos renombrados ("Animation (1).json"): solo si son pocos, no en la carpeta entera de un mod
+        // nombres renombrados: solo si son pocos
         if (unknown.length <= 40) {
             for (const e of unknown) {
                 const b = bundle(dirOf(e.path)), kind = await sniffJson(e);
@@ -803,7 +786,7 @@
     }
 
     async function loadImage(entry) {
-        // El atlas puede venir en .astc (ports móviles): se decodifica a canvas.
+        // atlas en .astc: se decodifica
         if (/\.astc$/i.test(baseOf(entry.path))) {
             if (!window.ASTC) throw new Error('image: falta lib/astc.js para leer el atlas .astc.');
             try {
@@ -813,8 +796,7 @@
             }
         }
         try {
-            // ImageBitmap y no <img>: el navegador puede descartar una <img> ya descomprimida y repetir
-            // ese trabajo en cada frame.
+            // ImageBitmap: no se repite la descompresión
             return await createImageBitmap(await entry.blob());
         } catch (e) {
             throw new Error(`image: no se pudo leer la imagen "${baseOf(entry.path)}". Puede estar dañada o ser demasiado grande para este dispositivo.`);

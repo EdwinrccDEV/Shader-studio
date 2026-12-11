@@ -1,16 +1,11 @@
 'use strict';
-/*
- * Shader Studio — aplica shaders .frag de Friday Night Funkin' (Flixel/OpenFL)
- * a una imagen y exporta PNG (estático) o WebP animado (libwebp en WebAssembly).
- */
+// Shader Studio — .frag de FNF a PNG/WebP.
 (function () {
 
   const $ = (id) => document.getElementById(id);
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-  /* ================================================================ *
-   * 1. Ejemplos embebidos (mismo contenido que fire.frag / glitch.frag)
-   * ================================================================ */
+  // 1. Ejemplos
   const PRESETS = {
     fire: {
       label: 'Fuego',
@@ -186,9 +181,7 @@ void mainImage()
     }
   };
 
-  /* ================================================================ *
-   * 2. Estado
-   * ================================================================ */
+  // 2. Estado
   const state = {
     gl: null,
     es3: false,            // contexto WebGL2 → GLSL ES 3.00
@@ -234,9 +227,7 @@ void mainImage()
     timeline: { px: 16, tracks: new Map(), sel: null, drag: null, scrub: false }
   };
 
-  /* ================================================================ *
-   * 3. GLSL: preámbulo compatible Flixel / OpenFL
-   * ================================================================ */
+  // 3. GLSL (Flixel / OpenFL)
   const VERT_SRC = `
 attribute vec2 aPos;
 attribute vec2 aUv;
@@ -277,8 +268,7 @@ void main() {
 
   float a;
   if (uAlphaMode > 1.5) {
-    // El shader pintó todo el cuadro (alfa 1): se recorta con el alfa del cuadro
-    // original, así el fondo que agrega el shader no tapa al sprite.
+    // alfa 1 en todo el cuadro: recorta con el alfa del cuadro
     a = s.a * texture2D(uBg, vUv).a;
   } else if (uAlphaMode > 0.5) {
     a = max(s.r, max(s.g, s.b));
@@ -295,11 +285,7 @@ void main() {
   gl_FragColor = vec4(clamp(outRgb, 0.0, 1.0), outA);
 }`;
 
-  /**
-   * WebGL2 compila GLSL ES 3.00, que acepta lo que los .frag de ShaderToy/Flixel
-   * dan por hecho (int mezclado con float, arrays con índice dinámico, loops con
-   * tope no constante). Estos dos generadores adaptan los shaders fijos de la app.
-   */
+  // generadores de GLSL ES 3.00
   function vertSource(es3) {
     if (!es3) return VERT_SRC;
     return '#version 300 es\n' + VERT_SRC
@@ -307,12 +293,9 @@ void main() {
       .replace(/\bvarying\b/g, 'out');
   }
 
-  /* ---- .vert de escenario (OpenFL / Flixel) ---- */
+  // .vert de escenario (OpenFL)
 
-  /**
-   * Encabezado que OpenFL inyecta con `#pragma header` en un .vert. Se declara
-   * solo lo que el shader no declara por su cuenta.
-   */
+  // cabecera del .vert (lo que inyecta #pragma header)
   const VERT_PRELUDE = [
     ['openfl_Position', 'attribute vec4 openfl_Position;'],
     ['openfl_TextureCoord', 'attribute vec2 openfl_TextureCoord;'],
@@ -331,7 +314,7 @@ void main() {
     ['openfl_ColorMultiplierv', 'varying vec4 openfl_ColorMultiplierv;']
   ];
 
-  /** ¿El shader ya declara ese nombre con attribute/in/varying/out/uniform? */
+  /** ¿El shader ya declara ese nombre? */
   function declaredSelf(body, name) {
     return new RegExp('\\b(?:attribute|in|varying|out|uniform)\\s+(?:(?:lowp|mediump|highp)\\s+)?(?:\\w+\\s+)?' + name + '\\b').test(body);
   }
@@ -343,11 +326,10 @@ void main() {
       .replace(/\btexture2D\b/g, 'texture');
   }
 
-  /** Expande un .vert de FNF (escenario de OpenFL) al GLSL que WebGL entiende. */
+  /** Expande un .vert de OpenFL. */
   function preprocessVert(src, es3) {
     let body = String(src).replace(/\r\n?/g, '\n');
-    // `#pragma header` lo pone VERT_PRELUDE; `modifierUniforms` y
-    // `modifierFunctions` los usa modchart para meter código en el .frag.
+    // modifierUniforms / modifierFunctions: los usa modchart
     body = body.replace(/^[ \t]*#pragma[ \t]+(?:header|modifierUniforms|modifierFunctions|opengl)[ \t]*$/gm, '');
     body = body.replace(/^[ \t]*#version[^\n]*$/gm, '');
     body = body.replace(/^[ \t]*#(?:include|import)[^\n]*$/gm, '');
@@ -356,12 +338,12 @@ void main() {
     for (const [name, decl] of VERT_PRELUDE) {
       if (!declaredSelf(body, name)) prelude.push(decl);
     }
-    // Uniforms que el estudio completa solo y que algunos .vert dan por hechos.
+    // uniforms que completa el estudio
     if (/\biTime\b/.test(body) && !declaredSelf(body, 'iTime')) prelude.push('uniform float iTime;');
     if (/\bopenfl_TextureSize\b/.test(body) && !declaredSelf(body, 'openfl_TextureSize')) prelude.push('uniform vec2 openfl_TextureSize;');
     if (/\biResolution\b/.test(body) && !declaredSelf(body, 'iResolution')) prelude.push('uniform vec2 iResolution;');
 
-    // Lo que el .frag espera del vértice: si el .vert no lo escribe, se escribe acá.
+    // salidas que espera el .frag
     const fills = [];
     if (!declaredSelf(body, 'openfl_TextureCoordv')) fills.push(['openfl_TextureCoordv', 'openfl_TextureCoord']);
     if (!declaredSelf(body, 'screenCoord')) {
@@ -384,7 +366,7 @@ void main() {
     return prelude.join('\n') + '\n#line 1\n' + body + tail;
   }
 
-  /** Salidas (`varying` / `out`) que declara un .vert: el .frag las recibe igual. */
+  /** Salidas que declara el .vert. */
   function vertVaryingList(src) {
     const list = [];
     const body = String(src).replace(/\r\n?/g, '\n');
@@ -405,7 +387,7 @@ void main() {
       .replace('void main() {', 'out vec4 fnfFragColor;\nvoid main() {');
   }
 
-  /** Detecta si el shader lee el bitmap (ignora comentarios, #define y declaraciones). */
+  /** ¿El shader lee bitmap? */
   function usesBitmap(src) {
     const cleaned = stripComments(String(src))
       .replace(/^[ \t]*#define[^\n]*/gm, ' ')
@@ -413,7 +395,7 @@ void main() {
     return /\b(bitmap|iChannel[0-3])\b/.test(cleaned);
   }
 
-  /** Quita comentarios conservando los saltos de línea (para no perder las líneas de error). */
+  /** Quita comentarios sin perder saltos de línea. */
   function stripComments(src) {
     const out = [];
     let i = 0;
@@ -455,7 +437,7 @@ void main() {
     return ids.some((id) => dynamic.has(id));
   }
 
-  /** Nombres que son constantes en tiempo de compilación (const / #define numérico). */
+  /** Constantes: const y #define numérico. */
   function collectConstants(src) {
     const names = new Set();
     let m;
@@ -474,11 +456,7 @@ void main() {
     return ids.every((id) => constants.has(id));
   }
 
-  /**
-   * GLSL ES exige que el índice de un for se compare con una expresión constante
-   * (`for(int i=0; i<steps; i++)` no compila). Pasamos esos loops a un tope fijo
-   * con un break equivalente, sin agregar líneas (para no romper los números de error).
-   */
+  /** for con tope no constante → tope fijo + break. */
   function fixDynamicLoops(src, constants) {
     const loopRe = /for\s*\(\s*(?:highp\s+|mediump\s+|lowp\s+)?int\s+([A-Za-z_]\w*)\s*=\s*([^;]+)\s*;([^;]*);([^)]*)\)\s*\{/g;
     return src.replace(loopRe, (full, idx, init, cond, iter) => {
@@ -502,11 +480,7 @@ void main() {
     });
   }
 
-  /**
-   * Los .frag de FNF inicializan variables globales con varyings/uniforms
-   * (`vec2 uv = openfl_TextureCoordv.xy;`). Eso es válido en OpenGL nativo pero
-   * GLSL ES lo rechaza, así que pasamos esas inicializaciones al inicio de main().
-   */
+  /** Globales inicializadas con uniforms → dentro de main(). */
   function hoistGlobals(src) {
     const clean = stripComments(src);
     const cleanLines = clean.split('\n');
@@ -545,14 +519,7 @@ void main() {
     return { body: out.join('\n'), assignments: assignments };
   }
 
-  /* ---- int ↔ float ---------------------------------------------------------
-   * Los .frag de Flixel/ShaderToy se escriben para OpenGL de escritorio, que
-   * convierte solo los enteros a float (`vShift*0`, `uv.x<1`, `clamp(x,0,1)`).
-   * GLSL ES no hace esa conversión, así que cuando el shader no compila se
-   * infiere el tipo de cada operando y se agrega la conversión explícita en los
-   * enteros que quedan junto a un float. Es un paso de rescate: los shaders que
-   * ya compilan no se tocan.
-   */
+  /* int ↔ float: conversión explícita para GLSL ES. */
   const GL_SCALAR = {
     int: 'int', uint: 'int', ivec2: 'int', ivec3: 'int', ivec4: 'int',
     uvec2: 'int', uvec3: 'int', uvec4: 'int',
@@ -584,11 +551,11 @@ void main() {
     return out;
   }
 
-  /** Nombre → 'int' | 'float' para todo lo declarado en el shader. */
+  /** Nombre → int | float. */
   function collectTypes(src) {
     const types = new Map();
     const clean = stripComments(src);
-    // lo que aporta el encabezado: sin esto `uv.x < 1` con `uv` de otro uniform no se arregla
+    // tipos del encabezado
     for (const name of ['openfl_TextureSize', 'openfl_TextureCoordv', 'iResolution', 'iChannelResolution', 'camPos', 'camSize', 'camZoom']) {
       types.set(name, 'float');
     }
@@ -626,7 +593,7 @@ void main() {
     return -1;
   }
 
-  /** Tipo (int/float/unknown) de una expresión entre dos índices de token. */
+  /** Tipo de una expresión entre tokens. */
   function exprType(toks, from, to, types) {
     let seenInt = false;
     let unknown = false;
@@ -648,7 +615,7 @@ void main() {
     return seenInt ? 'int' : 'unknown';
   }
 
-  /** Operando (tipo + rango de texto) que termina/empieza en `idx`. */
+  /** Operando que termina o empieza en idx. */
   function operandAt(toks, idx, types) {
     const t = toks[idx];
     if (!t) return null;
@@ -672,7 +639,7 @@ void main() {
       if (!ty) return null;
       return { type: ty, start: t.start, end: t.end, literal: false };
     }
-    // `color[0]` / `arr[i]`: el elemento tiene el tipo escalar del contenedor
+    // color[0]: tipo escalar del contenedor
     if (t.text === ']') {
       const open = matchingOpen(toks, idx);
       if (open < 0) return null;
@@ -730,7 +697,7 @@ void main() {
     return out;
   }
 
-  /** Tipo esperado del argumento `a` según las firmas del propio shader. */
+  /** Tipo esperado del argumento. */
   function expectedParam(sigs, name, arity, a) {
     const list = sigs && sigs.get(name);
     if (!list) return null;
@@ -746,7 +713,7 @@ void main() {
     return kind;
   }
 
-  /** Operando completo de un argumento (cubre `v.x`, `a[0]` y literales). */
+  /** Operando completo de un argumento. */
   function argOperand(toks, a, b, types) {
     const start = toks[a];
     if (start.kind === 'id' && toks[a + 1] && toks[a + 1].text === '.' && toks[b] && toks[b].kind === 'id') {
@@ -758,7 +725,7 @@ void main() {
     return o;
   }
 
-  /** Argumentos enteros donde la función espera float (y al revés). */
+  /** Conversiones int/float en argumentos. */
   function argEdits(toks, types, sigs) {
     const edits = [];
     for (let i = 0; i < toks.length - 1; i++) {
@@ -791,7 +758,7 @@ void main() {
     return edits;
   }
 
-  /** Nombre → firmas (lista de tipos de parámetro) de las funciones del shader. */
+  /** Nombre → firmas. */
   function collectSignatures(src) {
     const sigs = new Map();
     const clean = stripComments(String(src).replace(/\r\n?/g, '\n'));
@@ -809,14 +776,9 @@ void main() {
     return sigs;
   }
 
-  /**
-   * Tipos por línea con alcance de bloque. Antes era un solo mapa global y un
-   * `vec3 i` dentro de una función contagiaba a los `for (int i ...)` de más abajo.
-   */
+  /** Tipos por línea, con alcance de bloque. */
   function scopeTypes(src) {
     const lines = stripComments(String(src).replace(/\r\n?/g, '\n')).split('\n');
-    //
-    // lo que aporta el encabezado: sin esto `openfl_TextureSize.x / 2` no se arregla
     const header = new Map([
       ['openfl_TextureSize', 'float'], ['openfl_TextureCoordv', 'float'],
       ['iResolution', 'float'], ['iChannelResolution', 'float'],
@@ -853,7 +815,7 @@ void main() {
     return out;
   }
 
-  /** Si el operando es `v` y sigue `.xy`/`.x`, el operando real es el swizzle. */
+  /** Swizzle: el operando real es .xy. */
   function withSwizzle(toks, idx, o) {
     if (!o) return null;
     const t = toks[idx];
@@ -865,7 +827,7 @@ void main() {
     return o;
   }
 
-  /** Operandos enteros junto a un operador con el otro lado float. */
+  /** Enteros junto a un operador float. */
   function opEdits(toks, types) {
     const BIN = ['*', '/', '+', '-', '<', '>', '<=', '>=', '==', '!='];
     const edits = [];
@@ -884,11 +846,7 @@ void main() {
     return edits;
   }
 
-  /**
-   * Asignaciones con enteros a la derecha: `pos.x = 0;`, `float fi = i;` o
-   * `color /= steps * stepsInside;`. GLSL ES no convierte int → float solo en
-   * `=`, `+=`, `-=`, `*=` y `/=` (los operadores binarios ya los ve opEdits).
-   */
+  /** Asignaciones int → float (=, +=, -=, *=, /=). */
   function assignEdits(toks, types) {
     const ASSIGN = ['=', '+=', '-=', '*=', '/='];
     const edits = [];
@@ -898,7 +856,7 @@ void main() {
       const left = operandAt(toks, i - 1, types);
       if (!left || left.type !== 'float') continue;
 
-      // fin de la expresión de la derecha (sin cruzar el paréntesis que la envuelve)
+      // fin de la expresión
       let end = -1;
       let depth = 0;
       for (let k = i + 1; k < toks.length; k++) {
@@ -913,7 +871,7 @@ void main() {
       const rhsType = exprType(toks, i + 1, end - 1, types);
       if (rhsType !== 'int' && rhsType !== 'float') continue;
 
-      // una declaración explícita manda sobre el mapa (`for (int i = ...)`)
+      // una declaración manda sobre el mapa
       let lhsType = left.type;
       let base = i - 1;
       let swz = '';
@@ -927,7 +885,7 @@ void main() {
       let cast = null;
       if (lhsType === 'float' && rhsType === 'int') {
         cast = 'float';
-        // el destino manda: una declaración de vecN necesita su constructor
+        // el destino manda
         if (/^[xyzwrgba]{2,4}$/.test(swz)) {
           if (t.text === '=') cast = 'vec' + swz.length;
         } else if (t.text === '=' && before && /^vec[234]$/.test(before.text)) {
@@ -951,7 +909,7 @@ void main() {
     return edits;
   }
 
-  /** dimensión de los `ivecN`/`uvecN` declarados, para convertirlos con vecN() */
+  /** Dimensión de los ivecN/uvecN. */
   function vectorIntDims(src) {
     const dims = new Map();
     const clean = stripComments(String(src).replace(/\r\n?/g, '\n'));
@@ -961,10 +919,7 @@ void main() {
     return dims;
   }
 
-  /**
-   * Argumentos enteros sueltos en llamadas repartidas en varias líneas (el pase
-   * normal trabaja línea por línea y ahí no ve el paréntesis que cierra).
-   */
+  /** Argumentos en llamadas de varias líneas. */
   function multilineCallEdits(toks, sigs, text) {
     const edits = [];
     if (!sigs || !sigs.size) return edits;
@@ -1006,11 +961,11 @@ void main() {
     return edits;
   }
 
-  /** Devuelve { src, count } con las conversiones agregadas, o null si no hacía falta. */
+  /** { src, count } con las conversiones, o null. */
   function fixIntFloatMix(src) {
     const text = String(src).replace(/\r\n?/g, '\n');
     const sigs = collectSignatures(text);
-    // primero las llamadas que ocupan varias líneas (offsets del texto original)
+    // primero las llamadas de varias líneas
     const multi = multilineCallEdits(tokenize(text), sigs, text);
     const work = multi.length ? applyEdits(text, multi) : text;
     const scoped = scopeTypes(work);
@@ -1031,7 +986,7 @@ void main() {
       const tail = cut >= 0 ? line.slice(cut) : '';
       const noLogic = code.replace(/&&/g, ' ').replace(/\|\|/g, ' ');
       if (/[%&|^]|<<|>>/.test(noLogic)) return line; // bit a bit: float no sirve
-      // `float intensity = 1;` tampoco pasa en ES 3.00: el literal tiene que ser float
+      // float x = 1: el literal tiene que ser float
       const declFixed = code.replace(/\bfloat(\s+[A-Za-z_]\w*\s*=\s*)(-?\d+)(\s*;)/g,
         (all, mid, num, semi) => 'float' + mid + num + '.0' + semi);
       const toks = tokenize(declFixed);
@@ -1046,7 +1001,7 @@ void main() {
     return count ? { src: lines.join('\n'), count: count } : null;
   }
 
-  /** Valor por defecto de un `uniform ... = valor;` (para el panel de parámetros). */
+  /** Valor por defecto de un uniform. */
   function parseUniformDefault(type, text) {
     const t = String(text).trim();
     const nums = (t.match(/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) || []).map(Number);
@@ -1061,11 +1016,7 @@ void main() {
     return nums.slice(0, size);
   }
 
-  /**
-   * `uniform float cx = 0.5;` anda en OpenGL de escritorio pero GLSL ES lo rechaza
-   * ("cannot initialize this type of qualifier"): se saca el inicializador y el
-   * valor queda como valor inicial del parámetro.
-   */
+  /** uniform float x = 0.5: se saca el inicializador. */
   function stripUniformDefaults(src, defaults) {
     return src.split('\n').map((line) => {
       const m = /^([ \t]*uniform[ \t]+)((?:(?:lowp|mediump|highp)[ \t]+)?)(\w+)[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*([^;]+);(.*)$/.exec(line);
@@ -1076,20 +1027,17 @@ void main() {
     }).join('\n');
   }
 
-  /** Expande un .frag de FNF al GLSL que WebGL entiende. */
+  /** Expande un .frag. */
   function preprocess(src, es3, defaults, vertVaryings) {
     const vertOut = new Map((vertVaryings || []).map((v) => [v.name, v.type]));
     let body = String(src).replace(/\r\n?/g, '\n');
     body = body.replace(/^[ \t]*#pragma[ \t]+header[ \t]*$/gm, '');
-    // Directivas que GLSL ES no entiende o que el estudio resuelve solo: el
-    // `#version` lo pone createShader, `#pragma opengl` no significa nada acá y
-    // los `#include`/`#import` de ShaderTool y V-Slice no se pueden leer desde
-    // un HTML suelto (se ignoran y se avisa en el estado).
+    // directivas que resuelve el estudio
     body = body.replace(/^[ \t]*#version[^\n]*$/gm, '');
     body = body.replace(/^[ \t]*#(?:include|import)[^\n]*$/gm, '');
     body = body.replace(/^[ \t]*#pragma[ \t]+opengl[ \t]*$/gm, '');
     body = stripUniformDefaults(body, defaults);
-    // GLSL ES 3.00 ya permite los loops con tope no constante.
+    // ES 3.00: loops con tope no constante
     if (!es3) body = fixDynamicLoops(body, collectConstants(body));
     const hoisted = hoistGlobals(body);
     body = hoisted.body;
@@ -1121,14 +1069,11 @@ void main() {
     if (/\biTimeDelta\b/.test(body) && !/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?float\s+iTimeDelta/.test(body)) {
       head.push('uniform float iTimeDelta;');
     }
-    // iMouse de ShaderToy: (x, y, clickX, clickY) en píxeles. Acá no hay mouse que
-    // seguir (el export tiene que ser idéntico al verlo): el centro del lienzo.
+    // iMouse: centro del lienzo
     if (/\biMouse\b/.test(body) && !/uniform\s+(?:lowp\s+|mediump\s+|highp\s+)?vec4\s+iMouse/.test(body)) {
       head.push('uniform vec4 iMouse;');
     }
-    // Shaders de cámara (Psych/Codename): getCamPos/textureCam esperan la cámara.
-    // Como acá la cámara es el cuadro entero, _camSize = (0, 0, ancho, alto) y las
-    // dos funciones quedan casi identidad, pero el shader compila y se ve igual.
+    // cámara = cuadro entero
     const definesCam = /\bvec2\s+getCamPos\s*\(/.test(body) || /\bvec2\s+camToOg\s*\(/.test(body);
     if (/\b(?:getCamPos|camToOg|textureCam)\b/.test(body) && !definesCam) {
       const tex = es3 ? 'texture' : 'texture2D';
@@ -1147,8 +1092,7 @@ void main() {
       head.push('}');
       head.push('vec4 textureCam(sampler2D tex, vec2 pos) { return ' + tex + '(tex, camToOg(pos)); }');
     }
-    // Encabezado de Flixel: estas variables las inyecta el motor. Acá no hay
-    // transformación de color por sprite, así que van con valores neutros.
+    // encabezado de Flixel: valores neutros
     const typed = (name) => new RegExp('\\b(?:lowp\\s+|mediump\\s+|highp\\s+)?(?:float|vec2|vec3|vec4|int|bool)\\s+' + name + '\\b').test(body);
     const injected = new Set();
     const need = (name, type) => {
@@ -1161,18 +1105,17 @@ void main() {
     for (const [n, t] of colorVars) {
       if (new RegExp('\\b' + n + '\\b').test(body)) need(n, t);
     }
-    // Banderas que V-Slice le pasa al shader: sin transformación de color, false.
+    // banderas de V-Slice: false
     for (const n of ['hasTransform', 'hasColorTransform', 'hasColorOffset']) {
       if (new RegExp('\\b' + n + '\\b').test(body) && !typed(n)) head.push('const bool ' + n + ' = false;');
     }
-    // `map(valor, min, max, nuevoMin, nuevoMax)`: helper de Psych que varios
-    // shaders usan sin definirlo.
+    // map(): helper de Psych
     if (/\bmap\s*\(/.test(body) && !/\b(?:float|vec[234])\s+map\s*\(/.test(body)) {
       head.push('float map(float v, float inMin, float inMax, float outMin, float outMax) {');
       head.push('  return outMin + (v - inMin) * (outMax - outMin) / (inMax - inMin);');
       head.push('}');
     }
-    // `applyFlixelEffects`: el pipeline de transformación de color de V-Slice.
+    // applyFlixelEffects
     if (/\bapplyFlixelEffects\s*\(/.test(body) && !/\bvec4\s+applyFlixelEffects\s*\(/.test(body)) {
       need('openfl_Alphav', 'float');
       for (const [n, t] of colorVars) need(n, t);
@@ -1181,20 +1124,18 @@ void main() {
       head.push('  return vec4(r.rgb * openfl_Alphav, r.a * openfl_Alphav);');
       head.push('}');
     }
-    // Uniforms de post-proceso de V-Slice (base/postprocess.frag): la cámara acá
-    // es el cuadro entero, así que screenToFrame queda identidad.
+    // post-proceso de V-Slice: identidad
     if (/\buCameraBounds\b/.test(body)) need('uCameraBounds', 'vec4');
     if (/\buFrameBounds\b/.test(body)) need('uFrameBounds', 'vec4');
     if (/\buScreenResolution\b/.test(body)) need('uScreenResolution', 'vec2');
     if (/\b(?:screenCoord|screenToWorld|worldToScreen|screenToFrame|screenToBitmap|sampleBitmapScreen|sampleBitmapWorld)\b/.test(body)) {
-      // los helpers pueden necesitar los dos uniforms aunque el shader no los nombre
+      // helpers: los dos uniforms
       need('uCameraBounds', 'vec4');
       need('uFrameBounds', 'vec4');
-      // screenCoord lo entrega el vertex shader (la coord de textura del cuadro)
+      // screenCoord del vertex shader
       if (!vertOut.has('screenCoord') && !/\bvec2\s+screenCoord\b/.test(body)) head.push(es3 ? 'in vec2 screenCoord;' : 'varying vec2 screenCoord;');
       const tex = es3 ? 'texture' : 'texture2D';
-      // Se declaran en el encabezado y se definen después del cuerpo: así pueden
-      // usar uniforms que declara el propio shader (uCameraBounds) sin duplicarlos.
+      // declarados antes, definidos después
       const helpers = [
         ['screenToWorld',
           'vec2 screenToWorld(vec2 p) { return vec2(uCameraBounds.x + p.x * (uCameraBounds.z - uCameraBounds.x), uCameraBounds.y + p.y * (uCameraBounds.w - uCameraBounds.y)); }'],
@@ -1219,14 +1160,14 @@ void main() {
       head.push('#define fragColor ' + (es3 ? 'fnfFragColor' : 'gl_FragColor'));
     }
 
-    // Salidas del .vert: el .frag las recibe con el mismo tipo y nombre.
+    // salidas del .vert
     for (const [vName, vType] of vertOut) {
       if (new RegExp('\\b(?:varying|in)\\s+(?:(?:lowp|mediump|highp)\\s+)?' + vType + '\\s+' + vName + '\\b').test(body)) continue;
       head.push((es3 ? 'in ' : 'varying ') + vType + ' ' + vName + ';');
     }
 
     if (es3) {
-      // ES 3.00 no tiene `varying`, `texture2D` ni `gl_FragColor`.
+      // ES 3.00: sin varying/texture2D/gl_FragColor
       body = body
         .replace(/\bvarying\b/g, 'in')
         .replace(/\bflixel_texture2D\b/g, 'texture')
@@ -1252,9 +1193,7 @@ void main() {
     return parts.join('\n');
   }
 
-  /* ================================================================ *
-   * 4. WebGL
-   * ================================================================ */
+  // 4. WebGL
   function createShader(type, src, label) {
     const gl = state.gl;
     if (state.es3 && !/^#version\s/.test(src)) src = '#version 300 es\n' + src;
@@ -1331,8 +1270,7 @@ void main() {
     }
 
     if (a.custom) {
-      // `openfl_Position` viene en píxeles y `openfl_Matrix` lo lleva a clip.
-      // Es vec4 y el buffer trae 2 floats: z = 0, w = 1.
+      // openfl_Position en píxeles; z = 0, w = 1
       if (a.pos >= 0) {
         gl.bindBuffer(gl.ARRAY_BUFFER, state.quadPix);
         gl.enableVertexAttribArray(a.pos);
@@ -1345,7 +1283,7 @@ void main() {
         if (flip) gl.vertexAttribPointer(a.uv, 2, gl.FLOAT, false, 8, 0);
         else gl.vertexAttribPointer(a.uv, 2, gl.FLOAT, false, 16, 8);
       }
-      // Atributos del .vert sin buffer (noteCurPos, vertexID…): constantes en 0.
+      // atributos sin buffer: 0
       for (const loc of a.extra) {
         if (loc < 0) continue;
         gl.disableVertexAttribArray(loc);
@@ -1368,9 +1306,7 @@ void main() {
   }
 
   function initGL() {
-    // La vista visible es un canvas 2D que recibe los píxeles del WebGL ya compuestos:
-    // así se ve exactamente el RGBA que se exporta (alfa incluido). El canvas WebGL
-    // vive fuera del DOM porque mostrarlo directo miente con los píxeles transparentes.
+    // la vista es un canvas 2D con los píxeles ya compuestos
     const view = $('view');
     state.view2d = view.getContext('2d');
 
@@ -1392,7 +1328,7 @@ void main() {
     state.glCanvas = glCanvas;
     state.gl = gl;
 
-    // Quad de pantalla completa: 2 triángulos (strip), uv con y = 0 abajo.
+    // quad de pantalla completa
     const data = new Float32Array([
       -1, -1, 0, 0,
       1, -1, 1, 0,
@@ -1403,9 +1339,9 @@ void main() {
     gl.bindBuffer(gl.ARRAY_BUFFER, state.quad);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 
-    // Quad en píxeles para los .vert: openfl_Position está en coordenadas de pantalla.
+    // quad en píxeles para los .vert
     state.quadPix = gl.createBuffer();
-    // UV con la Y dada vuelta: el .vert copia la coord tal cual, sin uFlipUv.
+    // uv con Y invertida
     state.uvFlip = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, state.uvFlip);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]), gl.STATIC_DRAW);
@@ -1442,7 +1378,7 @@ void main() {
     state.viewImage = null;
     state.viewStage = null;
 
-    // Quad del .vert en píxeles + matriz que lo lleva a clip (-1…1).
+    // quad del .vert + matriz a clip
     if (state.quadPix) {
       gl.bindBuffer(gl.ARRAY_BUFFER, state.quadPix);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
@@ -1472,7 +1408,7 @@ void main() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (!ok) throw new Error('No se pudo crear el buffer de render ' + W + '×' + H + '.');
 
-    // salida del pase de composición (de acá se leen los píxeles)
+    // textura de salida
     if (state.outTex) gl.deleteTexture(state.outTex);
     if (state.outFbo) gl.deleteFramebuffer(state.outFbo);
     state.outTex = gl.createTexture();
@@ -1495,10 +1431,7 @@ void main() {
     updateExportInfo();
   }
 
-  /**
-   * Vuelve transparente el color elegido (fondo del sprite). Deja un borde suave
-   * para no cortar el borde de la imagen con dientes de sierra.
-   */
+  /** Vuelve transparente el color elegido (borde suave). */
   function keyByColor(ctx, w, h, hex) {
     if (!w || !h) return;
     const k = hexToRgb(hex);
@@ -1518,7 +1451,7 @@ void main() {
     ctx.putImageData(img, 0, 0);
   }
 
-  /** Lienzo auxiliar con la imagen encajada (contain) al tamaño del lienzo. */
+  /** Imagen encajada (contain) al lienzo. */
   function sourceCanvas() {
     const c = state.srcCanvas || (state.srcCanvas = document.createElement('canvas'));
     if (c.width !== state.W || c.height !== state.H) {
@@ -1550,15 +1483,13 @@ void main() {
     if (!gl) return;
     const src = sourceCanvas();
     gl.bindTexture(gl.TEXTURE_2D, state.imageTex);
-    // Con y = 0 abajo (ShaderToy) hay que dar vuelta la textura para que la imagen se vea derecha.
+    // Y = 0 abajo: se da vuelta la textura
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, state.yAxis === 'shadertoy');
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   }
 
-  /* ================================================================ *
-   * 5. Pases de dibujo
-   * ================================================================ */
+  // 5. Pases de dibujo
   const TIME_RE = /^(i_?time|u_?time|time|ftime|elapsed_?time|iGlobalTime)$/i;
   const IDENT2 = new Float32Array([1, 0, 0, 1]);
   const IDENT3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
@@ -1569,7 +1500,7 @@ void main() {
     const prog = state.prog;
     if (!prog) return;
 
-    // iTimeDelta de ShaderToy: tiempo entre el cuadro anterior y este.
+    // iTimeDelta
     const delta = state.lastPassT === undefined ? 0 : Math.abs(t - state.lastPassT);
     state.lastPassT = t;
 
@@ -1578,7 +1509,7 @@ void main() {
       const loc = u.loc;
       if (!loc) continue;
       if (u.name === 'iTimeDelta') { gl.uniform1f(loc, delta); continue; }
-      // Matrices y datos de escenario: el .vert los espera con valores neutros.
+      // matrices de escenario: neutras
       if (u.type === gl.FLOAT_MAT4) {
         gl.uniformMatrix4fv(loc, false, u.name === 'openfl_Matrix' ? state.ortho : IDENT4);
         continue;
@@ -1596,11 +1527,11 @@ void main() {
         gl.uniform4f(loc, state.W * 0.5, state.H * 0.5, state.W * 0.5, state.H * 0.5);
         continue;
       }
-      // valores neutros del encabezado de Flixel (no hay color transform)
+      // valores neutros de Flixel
       if (u.name === 'openfl_Alphav') { gl.uniform1f(loc, 1); continue; }
       if (u.name === 'openfl_ColorMultiplierv') { gl.uniform4f(loc, 1, 1, 1, 1); continue; }
       if (u.name === 'openfl_ColorOffsetv') { gl.uniform4f(loc, 0, 0, 0, 0); continue; }
-      // cámara = cuadro entero, igual que _camSize
+      // cámara = cuadro
       if (u.name === 'uCameraBounds' || u.name === 'uFrameBounds') {
         gl.uniform4f(loc, 0, 0, state.W, state.H);
         continue;
@@ -1623,7 +1554,7 @@ void main() {
       }
       if (u.name === 'openfl_TextureCoordv' || u.name === 'uFlipUv') continue;
 
-      // si el parámetro está animado, manda el valor interpolado en este tiempo
+      // parámetro animado en este tiempo
       const sampled = tlSample(u.name, t);
       const v = sampled === undefined ? state.values[u.name] : sampled;
       if (v === undefined) continue;
@@ -1646,7 +1577,7 @@ void main() {
     const W = state.W;
     const H = state.H;
 
-    // ---- pase 1: shader del .frag sobre la textura de la imagen ----
+    // pase 1: shader
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.fbo);
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 0);
@@ -1659,7 +1590,7 @@ void main() {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    // ---- pase 2: composición (fondo, mezcla, alfa) a la textura de salida ----
+    // pase 2: composición
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.outFbo);
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 0);
@@ -1687,7 +1618,7 @@ void main() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  /** Lee el cuadro actual como RGBA recto, en orden de filas de arriba a abajo. */
+  /** Cuadro actual como RGBA. */
   function readPixelsFlipped(t, target) {
     const gl = state.gl;
     const W = state.W;
@@ -1715,7 +1646,7 @@ void main() {
     return readPixelsFlipped(t);
   }
 
-  /** Lienzo auxiliar con el cuadro completo: la vista se escala desde acá. */
+  /** Canvas con el cuadro completo. */
   function viewStage() {
     let st = state.viewStage;
     if (!st || st.canvas.width !== state.W || st.canvas.height !== state.H) {
@@ -1728,10 +1659,7 @@ void main() {
     return st;
   }
 
-  /**
-   * Tiempo del cuadro que se va a exportar: la vista avanza en pasos de 1/FPS,
-   * igual que el WebP. Así lo que se ve es lo que sale en el archivo.
-   */
+  /** Tiempo del cuadro: pasos de 1/FPS. */
   function previewTime() {
     if (!state.hasTime) return state.time;
     const fps = expFps();
@@ -1739,12 +1667,7 @@ void main() {
     return (Math.floor((state.time * fps) / sp) * sp) / fps;
   }
 
-  /**
-   * Muestra en la vista exactamente los píxeles que se exportarían.
-   * El canvas visible se pinta al tamaño que ocupa en pantalla (× zoom × dpr):
-   * así no se deja un bitmap gigante para que el navegador lo reduzca y, al
-   * acercarse, se ve el detalle real en vez de una copia agrandada.
-   */
+  /** Pinta en la vista los píxeles que se exportan. */
   function present() {
     if (!state.view2d) return;
     if (!state.viewImage || state.viewImage.width !== state.W || state.viewImage.height !== state.H) {
@@ -1757,8 +1680,7 @@ void main() {
 
     const view = $('view');
     const dpr = window.devicePixelRatio || 1;
-    // Un solo factor para ancho y alto: si se calculan por separado y el CSS
-    // recorta el alto, la vista se estira y se ve borrosa.
+    // un solo factor para ancho y alto
     const perPixel = view.clientWidth ? (view.clientWidth * viewport.scale) / state.W : 1;
     const bw = clamp(Math.round(state.W * perPixel * dpr), 1, state.W);
     const bh = clamp(Math.round(state.H * perPixel * dpr), 1, state.H);
@@ -1770,8 +1692,7 @@ void main() {
 
     const ctx = state.view2d;
     ctx.clearRect(0, 0, bw, bh);
-    // A 100 % el bitmap mide lo mismo que la imagen: copiar sin filtro deja los
-    // píxeles intactos. Al achicar sí conviene suavizar.
+    // 100 %: copia sin filtro
     const oneToOne = bw === state.W && bh === state.H;
     ctx.imageSmoothingEnabled = !oneToOne;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
@@ -1785,7 +1706,7 @@ void main() {
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   }
 
-  /* ---- resaltado del editor GLSL: un <pre> debajo del textarea ---- */
+  // resaltado GLSL
   const HL_TOKENS = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(#[^\n]*)|("(?:\\.|[^"\\])*")|(\b(?:0[xX][0-9a-fA-F]+|\d*\.?\d+(?:[eE][+-]?\d+)?)\b)|([A-Za-z_]\w*)|([{}()\[\];,.=+\-*\/%<>!&|^~?:]+)/g;
   const HL_KEYWORDS = /^(?:if|else|for|while|do|return|break|continue|discard|struct|uniform|varying|attribute|const|in|out|inout|precision|highp|mediump|lowp|true|false|define)$/;
   const HL_TYPES = /^(?:void|bool|int|uint|float|double|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234]|mat[234]x[234]|sampler2D|samplerCube|sampler3D)$/;
@@ -1795,7 +1716,7 @@ void main() {
     return s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
   }
 
-  /** GLSL → HTML con clases hl-* (cada token en su span). */
+  /** GLSL → HTML resaltado. */
   function highlightGlsl(src) {
     const text = String(src || '');
     let out = '';
@@ -1829,7 +1750,7 @@ void main() {
     out.scrollLeft = ta.scrollLeft;
   }
 
-  /** Repinta el resaltado del editor y mantiene el scroll alineado. */
+  /** Repinta el resaltado. */
   function renderFragHighlight() {
     const ta = $('fragSource');
     const out = $('fragHighlight');
@@ -1838,9 +1759,7 @@ void main() {
     syncFragScroll();
   }
 
-  /* ================================================================ *
-   * 6. Carga de shader
-   * ================================================================ */
+  // 6. Carga de shader
   function applyShader(src, label, options) {
     const opts = options || {};
     const status = $('shaderStatus');
@@ -1859,7 +1778,7 @@ void main() {
           prog = buildProgram(glsl, vertGlsl);
         } catch (err) {
           lastErr = err;
-          // Rescate: WebGL no convierte int → float como el OpenGL de escritorio.
+          // conversión int → float
           const fixed = fixIntFloatMix(workSrc);
           if (!fixed) break;
           workSrc = fixed.src;
@@ -1877,7 +1796,7 @@ void main() {
       state.shaderLabel = label || 'personalizado';
       state.attribs.delete(prog);
 
-      // valores por defecto para uniforms nuevos (o que cambiaron de tipo)
+      // valores por defecto de uniforms
       for (const u of state.uniforms) {
         const n = u.type === state.gl.FLOAT_VEC2 ? 2 : u.type === state.gl.FLOAT_VEC3 ? 3 : u.type === state.gl.FLOAT_VEC4 ? 4 : 0;
         const cur = state.values[u.name];
@@ -1899,7 +1818,7 @@ void main() {
       renderFragHighlight();
       $('statsShader').textContent = state.shaderLabel;
       $('stageEmpty').style.display = 'none';
-      // si el shader no usa iTime la salida es estática: no hay nada que animar
+      // sin iTime: salida estática
       state.hasTime = state.uniforms.some((u) => TIME_RE.test(u.name));
 
       const sprite = usesBitmap(src);
@@ -1934,9 +1853,7 @@ void main() {
     }
   }
 
-  /* ================================================================ *
-   * 7. UI: parámetros del shader
-   * ================================================================ */
+  // 7. Parámetros
   const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$|uCameraBounds$|uFrameBounds$|uScreenResolution$|screenX$|screenY$|alpha$|colorMultiplier$|colorOffset$|hasColorTransform$|hasColorOffset$|hasTransform$)/i;
 
   function numberInput(value, step) {
@@ -1948,7 +1865,7 @@ void main() {
     return inp;
   }
 
-  /** Uniforms editables a mano: los del panel 4 y los que puede animar la timeline. */
+  /** Uniforms editables y animables. */
   function paramUniforms() {
     const gl = state.gl;
     if (!gl) return [];
@@ -2057,9 +1974,7 @@ void main() {
     }
   }
 
-  /* ================================================================ *
-   * 8. UI general
-   * ================================================================ */
+  // 8. UI
   function syncOutputUI() {
     $('bgMode').value = state.output.bg;
     $('bgColor').value = state.output.color;
@@ -2075,10 +1990,10 @@ void main() {
     if (el) el.textContent = v;
   }
 
-  /** Hay algo que avanza con el reloj: el iTime del shader o los cuadros de la hoja. */
+  /** ¿Hay algo que avanza con el reloj? */
   function timeActive() { return !!(state.hasTime || state.sheet); }
 
-  /** Habilita o apaga los controles de tiempo según si hay algo que animar. */
+  /** Habilita o apaga los controles de tiempo. */
   function syncAnimationUI() {
     const on = timeActive();
     $('playBtn').disabled = !on;
@@ -2096,16 +2011,16 @@ void main() {
     setStatsTime(state.time.toFixed(2));
   }
 
-  /** FPS del panel 6 (entero, 1..60). */
+  /** FPS de exportación (1..60). */
   function expFps() { return clamp(Math.round(Number($('expFps').value) || 24), 1, 60); }
 
-  /** Cantidad de cuadros del WebP tal como la pide el usuario. */
+  /** Cuadros pedidos. */
   function expFrames() { return clamp(Math.round(Number($('expFrames').value) || 1), 1, 6000); }
 
-  /** Duración resultante: cuadros / FPS. El usuario nunca escribe segundos. */
+  /** Duración = cuadros / FPS. */
   function expDur() { return expFrames() / expFps(); }
 
-  /** Resumen de duración y cuadros de lo que se va a exportar. */
+  /** Resumen de la exportación. */
   function updateExportInfo() {
     const info = $('exportInfo');
     const webpBtn = $('exportWebp');
@@ -2115,14 +2030,14 @@ void main() {
     const ms = Math.round(1000 / fps);
     const anim = sheetAnimInfo();
 
-    // el ZIP sólo existe si hay spritesheet: exporta todas sus animaciones
+    // ZIP solo con spritesheet
     const zipRow = $('zipRow');
     if (zipRow) {
       zipRow.hidden = !anim;
       $('exportZip').disabled = !anim || state.exporting;
     }
 
-    // el tiempo de la vista vive dentro de lo que se exporta
+    // el tiempo de la vista vive en lo exportado
     $('time').max = String(dur);
     if (state.time > dur) state.time = dur;
 
@@ -2148,7 +2063,7 @@ void main() {
     syncTimeline();
   }
 
-  /** ¿La imagen/cuadro actual tiene alguna zona transparente? (muestra 48×48). */
+  /** ¿La imagen tiene alfa? (muestra 48×48) */
   function sourceHasAlpha() {
     const img = state.image;
     if (!img) return false;
@@ -2171,13 +2086,7 @@ void main() {
     return false;
   }
 
-  /**
-   * Muchos shaders de FNF sólo pintan RGB y dejan el alfa en 0 (`bitmap` transparente,
-   * `gl_FragColor = vec4(color, sampled.a)`), así que el archivo exportado sale invisible.
-   * En ese caso pasamos el alfa a “desde el brillo” y avisamos.
-   * Otros devuelven alfa 1 en todo el cuadro: el fondo que agregan (casi siempre negro)
-   * tapa el sprite. Ahí pasamos el alfa a “del cuadro” para recortar al original.
-   */
+  /** Alfa 0 o alfa 1 en todo el cuadro: ajusta el canal alfa. */
   function checkShaderAlpha() {
     const gl = state.gl;
     if (!gl || !state.fbo || !state.prog) return;
@@ -2229,7 +2138,7 @@ void main() {
 
   let alphaProbeTimer = 0;
 
-  /** Revisa el alfa un poco después del último cambio (params, tamaño, tiempo, imagen). */
+  /** Revisa el alfa tras un cambio. */
   function scheduleAlphaProbe() {
     clearTimeout(alphaProbeTimer);
     alphaProbeTimer = setTimeout(checkShaderAlpha, 160);
@@ -2242,7 +2151,7 @@ void main() {
   }
 
   function setTime(t) {
-    // el rango de la animación es exactamente la duración de exportación
+    // rango = duración de exportación
     const dur = tlDur();
     state.time = clamp(t, 0, dur);
     const el = $('time');
@@ -2259,9 +2168,9 @@ void main() {
     return [img.naturalWidth || img.width || 0, img.naturalHeight || img.height || 0];
   }
 
-  /** Aplica una imagen ya decodificada (Image o canvas) al lienzo y a la hoja. */
+  /** Aplica una imagen ya decodificada. */
   function useLoadedImage(img, name, bytes) {
-    // Si había un XML esperando su imagen, esta completa el spritesheet.
+    // completa el XML pendiente
     const pending = state.sheetPending;
     if (pending) {
       state.sheetPending = null;
@@ -2275,8 +2184,7 @@ void main() {
     clearSheet();
     $('imageInfo').textContent = name + ' — ' + iw + '×' + ih +
       (bytes ? ' · ' + (bytes / 1024).toFixed(0) + ' KB' : '');
-    // El lienzo toma el tamaño de la imagen al importarla: es el mismo ajuste
-    // que el botón «Usar tamaño de la imagen», así que ya no hace falta tocarlo.
+    // el lienzo toma el tamaño de la imagen
     if (iw !== state.W || ih !== state.H) {
       state.W = iw;
       state.H = ih;
@@ -2290,7 +2198,7 @@ void main() {
     requestRender();
   }
 
-  /** Carga un .astc: se decodifica a un canvas y sigue como cualquier imagen. */
+  /** Carga un .astc. */
   function loadAstcImage(file) {
     if (!window.ASTC) {
       $('imageInfo').textContent = 'No se cargó lib/astc.js: no se pueden abrir .astc.';
@@ -2324,13 +2232,9 @@ void main() {
     img.src = url;
   }
 
-  /* ---- spritesheet de FNF: XML Sparrow + PNG, cuadro por cuadro ---- *
-   * La hoja entera puede medir miles de píxeles. En vez de subirla al lienzo
-   * se recorta el cuadro actual en un canvas del tamaño de la animación: así
-   * el shader y la vista manejan un solo sprite y no toda la hoja.
-   */
+  /* Sparrow: XML + PNG, cuadro por cuadro. */
 
-  /** Lee los SubTexture del XML (Sparrow v2, el que exporta FNF). */
+  /** SubTexture del XML → frames. */
   function parseSheetXml(text) {
     const doc = new DOMParser().parseFromString(String(text), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) {
@@ -2355,7 +2259,7 @@ void main() {
         y: num(el, 'y', 0),
         w: w,
         h: h,
-        // igual que Flixel: el recorte se apoya en (-frameX, -frameY) del cuadro sin recortar
+        // recorte con (-frameX, -frameY)
         ox: trimmed ? -num(el, 'frameX', 0) : 0,
         oy: trimmed ? -num(el, 'frameY', 0) : 0,
         fw: Math.max(1, trimmed ? num(el, 'frameWidth', w) : w),
@@ -2364,7 +2268,7 @@ void main() {
     }
     if (!frames.length) throw new Error('El XML no tiene cuadros (SubTexture) con tamaño.');
 
-    // Cada animación son los nombres sin el número final: "BF idle dance0000".
+    // animación = nombre sin el número final
     const anims = [];
     const byName = new Map();
     frames.forEach((f, i) => {
@@ -2382,7 +2286,7 @@ void main() {
     return { frames: frames, anims: anims };
   }
 
-  /** Tamaño del cuadro para la animación actual: el más grande del grupo. */
+  /** Tamaño del cuadro (el mayor del grupo). */
   function sheetCell(s) {
     const cur = s.anims[s.anim];
     if (cur && cur.cellW) return [cur.cellW, cur.cellH];
@@ -2396,7 +2300,7 @@ void main() {
     return [w, h];
   }
 
-  /** Datos de la animación elegida para exportar como WebP (null si no hay hoja). */
+  /** Animación elegida para exportar. */
   function sheetAnimInfo() {
     const s = state.sheet;
     if (!s) return null;
@@ -2406,12 +2310,12 @@ void main() {
     return { name: anim.name, total: total, fps: fps, dur: total / fps };
   }
 
-  /** Cuadro del spritesheet que toca en el cuadro `i` de la exportación. */
+  /** Cuadro de la hoja en el cuadro i. */
   function sheetFrameAt(i, fps, anim) {
     return Math.min(anim.total - 1, Math.floor((i / fps) * anim.fps));
   }
 
-  /** El panel 6 arranca con los cuadros reales de la animación elegida. */
+  /** Cuadros reales de la animación en el panel 6. */
   function syncExportToSheet() {
     const s = state.sheet;
     if (!s) return;
@@ -2428,7 +2332,7 @@ void main() {
     syncAnimationUI();
   }
 
-  /** Recorta el cuadro actual: es la única imagen que ven el shader y la vista. */
+  /** Recorta el cuadro actual. */
   function applySheetFrame() {
     const s = state.sheet;
     if (!s) return;
@@ -2439,7 +2343,7 @@ void main() {
       c.height = s.cellH;
     }
     if (s.atlas) {
-      // spritemap de Animate: el cuadro se arma con matrices, no se recorta
+      // spritemap: cuadro por matrices
       const a = s.anims[s.anim];
       s.atlas.render(c, a.tl, a.start + (a.frames[s.frame].frame || 0), a.ox, a.oy, 1);
       state.image = c;
@@ -2480,12 +2384,12 @@ void main() {
     range.max = String(Math.max(0, total - 1));
     range.value = String(s.frame);
     $('sheetFrameOut').textContent = (s.frame + 1) + ' / ' + total;
-    // un solo estado de reproducción para la hoja y el timeline
+    // un solo estado de reproducción
     $('sheetPlay').textContent = state.playing ? 'Pausar' : 'Reproducir';
   }
 
   function applySheet(parsed, img, xmlName, pngName) {
-    // si había un spritemap cargado, sus imágenes ya no se usan
+    // libera el spritemap anterior
     if (state.sheet && state.sheet.atlas && state.sheet.atlas.dispose) state.sheet.atlas.dispose();
     state.sheetPending = null;
     const sheet = {
@@ -2507,7 +2411,7 @@ void main() {
     applySheetFrame();
     syncSheetUI();
     syncExportToSheet();
-    // El lienzo pasa a ser el cuadro, no la hoja entera.
+    // el lienzo es el cuadro, no la hoja
     setCanvasSize(sheet.cellW, sheet.cellH);
     refreshImageTexture();
     updateExportInfo(); // la duración de exportación pasa a ser la de la animación
@@ -2550,7 +2454,7 @@ void main() {
     if (!s) return;
     const total = s.anims[s.anim].frames.length;
     s.frame = clamp(Math.round(index), 0, total - 1);
-    // el cuadro mueve el reloj del timeline: los dos son lo mismo
+    // el cuadro mueve el reloj
     const dur = tlDur();
     setTime(total > 1 ? (s.frame / total) * dur : 0);
     applySheetFrame();
@@ -2558,7 +2462,7 @@ void main() {
     requestRender();
   }
 
-  /** El cuadro de la hoja sale del reloj del timeline: un solo reloj, sin desfase. */
+  /** Cuadro de la hoja desde el reloj. */
   function sheetTick() {
     const s = state.sheet;
     if (!s) return;
@@ -2580,7 +2484,7 @@ void main() {
     reader.readAsText(file);
   }
 
-  /** Carga el XML y, si el PNG viene en el mismo lote, arma la hoja completa. */
+  /** Carga XML y PNG juntos. */
   function loadSheetFiles(files) {
     const list = Array.from(files || []);
     const xmlFile = list.filter((f) => /\.xml$/i.test(f.name || '') || /xml/i.test(f.type || ''))[0];
@@ -2625,7 +2529,7 @@ void main() {
         img.src = url;
         return;
       }
-      // Sin PNG en este lote: si ya hay una hoja cargada se reusa esa imagen.
+      // sin PNG: reusa la hoja cargada
       const loaded = state.sheet ? state.sheet.image : (state.image && imageSize(state.image)[0] ? state.image : null);
       if (loaded) {
         applySheet(parsed, loaded, xmlFile.name, '');
@@ -2637,16 +2541,13 @@ void main() {
     });
   }
 
-  /* ---- spritemaps de Adobe Animate (Animation.json + spritemapN.json + PNG) ---- *
-   * Cada cuadro se dibuja desde el atlas, así que el lienzo recibe el cuadro ya
-   * armado, igual que con el recorte de un spritesheet Sparrow.
-   */
+  /* Spritemaps de Animate (JSON + PNG). */
 
-  /** Animaciones completas del atlas; las piezas sueltas solo si no hay otra cosa. */
+  /** Animaciones del atlas. */
   function atlasAnims(atlas) {
     const all = atlas.getAnimations();
     const keep = all.filter((a) => a.group !== 'part');
-    // una etiqueta y el símbolo "Animations/Nombre" son la misma animación: queda la primera
+    // etiqueta y símbolo con el mismo nombre: queda la primera
     const seen = new Set();
     return (keep.length ? keep : all).filter((a) => {
       const key = String(a.name || '').split('/').pop().trim().toLowerCase();
@@ -2656,7 +2557,7 @@ void main() {
     });
   }
 
-  /** Arma la hoja a partir del atlas: tamaño de lienzo = caja de cada animación. */
+  /** Arma la hoja desde el atlas. */
   function applyAtlas(atlas, name) {
     const list = atlasAnims(atlas);
     if (!list.length) throw new Error('El spritemap no tiene animaciones visibles.');
@@ -2697,7 +2598,7 @@ void main() {
     syncSheetUI();
     setCanvasSize(sheet.cellW, sheet.cellH);
     refreshImageTexture();
-    // el FPS de la animación se usa tal cual, como pide el atlas
+    // FPS del atlas
     $('expFps').value = String(clamp(Math.round(atlas.fps) || 24, 1, 60));
     syncExportToSheet();
     updateExportInfo();
@@ -2710,7 +2611,7 @@ void main() {
     requestRender();
   }
 
-  /** Carga un spritemap: Animation.json + spritemapN.json + PNG, juntos o desde una carpeta. */
+  /** Carga Animation.json + spritemapN.json + PNG. */
   function loadSpritemapFiles(files) {
     const api = window.FunkyAtlas;
     if (!api) {
@@ -2771,7 +2672,7 @@ void main() {
     row.hidden = !on;
   }
 
-  /** Carga un .vert de OpenFL y recompila el .frag con él. */
+  /** Carga un .vert y recompila. */
   function loadVertFile(file) {
     if (!file) return;
     const reader = new FileReader();
@@ -2783,7 +2684,7 @@ void main() {
       state.vertName = file.name;
       syncVertUI();
       if (!applyShader(state.source || $('fragSource').value, state.shaderLabel)) {
-        // El .vert no compila con este .frag: se vuelve al anterior y se avisa.
+        // error: vuelve al anterior
         const err = $('shaderStatus').textContent;
         state.vertSource = prevSrc;
         state.vertName = prevName;
@@ -2805,10 +2706,10 @@ void main() {
     applyShader(state.source || $('fragSource').value, state.shaderLabel);
   }
 
-  /* ---- presets propios, guardados en el navegador (localStorage) ---- */
+  /* Presets en localStorage. */
   const PRESET_STORE = 'shaderstudio.presets';
 
-  /** Presets guardados: [{ name, source, savedAt }]. */
+  /** [{ name, source, savedAt }] */
   function savedPresets() {
     try {
       const raw = window.localStorage.getItem(PRESET_STORE);
@@ -2834,7 +2735,7 @@ void main() {
     if (el) el.textContent = text;
   }
 
-  /** Preset por clave (`fire`, `local:mi-preset`); null si no existe. */
+  /** Preset por clave; null si no existe. */
   function presetSource(key) {
     if (key && key.indexOf('local:') === 0) {
       const name = key.slice(6);
@@ -2849,7 +2750,7 @@ void main() {
     $('deletePreset').disabled = key.indexOf('local:') !== 0;
   }
 
-  /** Rehace el <select>: incluidos, guardados y “personalizado”. */
+  /** Rehace el <select>. */
   function refreshPresetSelect(keep) {
     const sel = $('shaderPreset');
     const current = keep === undefined ? sel.value : keep;
@@ -2889,7 +2790,7 @@ void main() {
     syncPresetButtons();
   }
 
-  /** Guarda el código del editor como preset del navegador (reemplaza si el nombre existe). */
+  /** Guarda el preset del editor. */
   function saveCurrentPreset() {
     const src = $('fragSource').value;
     if (!src.trim()) {
@@ -2935,7 +2836,7 @@ void main() {
     syncPresetButtons();
     applyShader(p.source, p.label);
     if (!usesBitmap(p.source) && !state.image) {
-      // el efecto solo se ve mejor en un lienzo cuadrado
+      // mejor en lienzo cuadrado
       if (state.W !== 512 || state.H !== 512) {
         state.W = 512;
         state.H = 512;
@@ -2959,9 +2860,7 @@ void main() {
     requestRender();
   }
 
-  /* ================================================================ *
-   * 9. Exportar
-   * ================================================================ */
+  // 9. Exportar
   function download(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -3032,11 +2931,7 @@ void main() {
     return webpPromise;
   }
 
-  /* ---- WebP animado propio: un cuadro por vez ----
-     `encodeAnimation` de libwebp en WebAssembly pide todos los cuadros RGBA en el
-     heap (tope de 2 GB): una animación larga no entra. Acá cada cuadro se codifica
-     solo y se copia al contenedor animado, así la memoria no crece con la cantidad
-     de cuadros. */
+  /* WebP animado cuadro por cuadro. */
 
   function writeU24(arr, off, value) {
     arr[off] = value & 0xff;
@@ -3044,7 +2939,7 @@ void main() {
     arr[off + 2] = (value >> 16) & 0xff;
   }
 
-  /** ¿El cuadro trae canal alfa? (chunk ALPH después de la cabecera de 16 bytes) */
+  /** ¿Tiene chunk ALPH? */
   function frameHasAlpha(frame) {
     const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
     let p = 16;
@@ -3056,11 +2951,7 @@ void main() {
     return false;
   }
 
-  /**
-   * Codifica un cuadro RGBA y devuelve lo que va dentro del ANMF:
-   * 16 bytes de cabecera (posición, tamaño, duración, flags) + datos comprimidos.
-   * libwebp recorta el cuadro a su contenido y guarda la posición: se respeta.
-   */
+  /** Codifica un frame RGBA para el ANMF. */
   async function encodeWebpFrame(mod, rgba, W, H, quality, durationMs) {
     const vec = new mod.VectorWebPAnimationFrame();
     const conf = { lossless: 0, quality: quality };
@@ -3082,14 +2973,14 @@ void main() {
       const id = String.fromCharCode(bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]);
       if (id === 'ANMF') {
         if (size < 17 || p + 8 + size > bytes.length) break;
-        // se copia la cabecera tal cual: trae el recorte y la posición del cuadro
+        // cabecera del frame
         const frame = bytes.slice(p + 8, p + 8 + size);
         writeU24(frame, 12, durationMs);
-        // borrar el cuadro después de mostrarlo: no queda nada del anterior
+        // borrar el frame anterior
         frame[15] = 0x03;
         return frame;
       }
-      // con un solo cuadro libwebp puede devolver un WebP suelto: se juntan sus chunks
+      // WebP suelto: unir chunks
       if (id === 'ALPH' || id === 'VP8 ' || id === 'VP8L') {
         still.push(bytes.slice(p, Math.min(bytes.length, p + 8 + size + (size & 1))));
       }
@@ -3097,7 +2988,7 @@ void main() {
     }
     if (!still.length) throw new Error('libwebp no pudo codificar un cuadro.');
 
-    // WebP suelto: el cuadro ocupa el lienzo entero, sin recorte
+    // sin recorte
     const data = new Uint8Array(still.reduce((n, c) => n + c.length, 0));
     let off = 0;
     for (const c of still) { data.set(c, off); off += c.length; }
@@ -3112,7 +3003,7 @@ void main() {
     return frame;
   }
 
-  /** Contenedor WebP animado que se arma cuadro por cuadro. */
+  /** Contenedor WebP animado. */
   function webpAnimMuxer(W, H) {
     const parts = [];
     let alpha = false;
@@ -3145,7 +3036,7 @@ void main() {
         const anim = new Uint8Array(14);
         anim.set([0x41, 0x4e, 0x49, 0x4d], 0); // ANIM
         new DataView(anim.buffer).setUint32(4, 6, true);
-        // fondo transparente y 0 repeticiones (infinito): esos 6 bytes ya son cero
+        // sin fondo, loop infinito
 
         const head = new Uint8Array(12);
         head.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
@@ -3157,7 +3048,7 @@ void main() {
     };
   }
 
-  /* ---- ZIP propio (método «store»: los WebP ya vienen comprimidos) ---- */
+  /* ZIP (store). */
   const CRC32_TABLE = (() => {
     const t = new Uint32Array(256);
     for (let i = 0; i < 256; i++) {
@@ -3174,12 +3065,12 @@ void main() {
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  /** Nombre de archivo seguro y en minúsculas: «BF idle dance» → «bf-idle-dance». */
+  /** Nombre de archivo seguro. */
   function fileSlug(name) {
     return String(name || '').trim().replace(/[^\w\-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'animacion';
   }
 
-  /** Arma un ZIP con los archivos tal cual (sin comprimir). `files` = [{ name, bytes }]. */
+  /** Arma el ZIP. */
   function makeZip(files) {
     const enc = new TextEncoder();
     const now = new Date();
@@ -3238,7 +3129,7 @@ void main() {
     return new Blob(parts.concat(central, [end]), { type: 'application/zip' });
   }
 
-  /** Calidad fija del codificador WebP (el panel 6 ya no la pide). */
+  /** Calidad WebP fija. */
   const WEBP_QUALITY = 90;
 
   async function exportWebp() {
@@ -3270,15 +3161,14 @@ void main() {
       status.textContent = 'Preparando el codificador WebP (libwebp en WebAssembly)…';
       const mod = await loadWebP();
 
-      // Cada cuadro se codifica y se guarda comprimido: la memoria no depende
-      // de la cantidad de cuadros, así que una animación larga sí entra.
+      // un frame a la vez: la memoria no depende del total
       const mux = webpAnimMuxer(state.W, state.H);
       status.textContent = 'Renderizando 0/' + count + ' cuadros…';
       const frameMs = 1000 / fps;
       for (let i = 0; i < count; i++) {
         const t = (i / fps) * state.speed;
         if (anim) {
-          // cada cuadro de salida lleva el recorte de la animación que le toca
+          // recorte de cada animación
           const f = sheetFrameAt(i, fps, anim);
           if (state.sheet.frame !== f) {
             state.sheet.frame = f;
@@ -3316,7 +3206,7 @@ void main() {
       status.className = 'status err';
       status.textContent = 'Error al exportar WebP: ' + (err && err.message ? err.message : err);
     } finally {
-      // la vista vuelve al cuadro que estaba viendo el usuario
+      // vuelve el cuadro que veía el usuario
       if (anim && state.sheet) {
         state.sheet.frame = prevSheetFrame;
         applySheetFrame();
@@ -3329,7 +3219,7 @@ void main() {
     }
   }
 
-  /** Todas las animaciones de la hoja en un ZIP: un WebP animado por animación. */
+  /** ZIP con un WebP por animación. */
   async function exportSheetZip() {
     const status = $('expStatus');
     const bar = $('progress');
@@ -3405,12 +3295,12 @@ void main() {
       status.className = 'status err';
       status.textContent = 'Error al exportar el ZIP: ' + (err && err.message ? err.message : err);
     } finally {
-      // la hoja vuelve a la animación y el cuadro que se estaban viendo
+      // vuelve animación y cuadro
       if (state.sheet) {
         setSheetAnim(prevAnim);
         setSheetFrame(prevFrame);
       }
-      // el ZIP recorre las animaciones: se devuelven los valores que puso el usuario
+      // devuelve los valores del usuario
       $('expFps').value = prevExpFps;
       $('expFrames').value = prevExpFrames;
       state.exporting = false;
@@ -3421,9 +3311,7 @@ void main() {
     }
   }
 
-  /* ================================================================ *
-   * 9b. Timeline: animar parámetros en el tiempo (sólo PC)
-   * ================================================================ */
+  // 9b. Timeline
   const TL_RULER = 26;
   const TL_ROW = 30;
   const TL_MIN_ROWS = 3;
@@ -3433,7 +3321,7 @@ void main() {
   function tlFrames() { return expFrames(); }
   function tlPx() { return clamp(Number($('tlZoom').value) || 16, 3, 40); }
 
-  /** Nombres animados, en el orden del panel de parámetros. */
+  /** Nombres animados. */
   function tlTrackNames() {
     const out = [];
     for (const u of paramUniforms()) if (state.timeline.tracks.has(u.name)) out.push(u.name);
@@ -3446,13 +3334,13 @@ void main() {
     return a; // bool: se mantiene hasta el key siguiente
   }
 
-  /** bool e int no se interpolan: el valor cambia recién en el key siguiente. */
+  /** bool/int: cambio escalón. */
   function tlStepped(name) {
     const meta = state.paramInputs.get(name);
     return !!(meta && (meta.isBool || meta.isInt));
   }
 
-  /** Valor animado de `name` en el tiempo t (undefined si no tiene keys). */
+  /** Valor animado en t. */
   function tlSample(name, t) {
     const tr = state.timeline.tracks.get(name);
     if (!tr || !tr.keys.length) return undefined;
@@ -3474,7 +3362,7 @@ void main() {
 
   function tlClone(v) { return Array.isArray(v) ? v.slice() : v; }
 
-  /** Fija el valor de `name` en el tiempo t, redondeado al cuadro más cercano. */
+  /** Fija el valor en t. */
   function tlSetKey(name, t, value) {
     const fps = tlFps();
     const at = Math.round(t * fps) / fps;
@@ -3495,7 +3383,7 @@ void main() {
     requestRender();
   }
 
-  /** Si el parámetro ya está animado, editar su valor escribe un key en el tiempo actual. */
+  /** Editar un parámetro animado escribe un key. */
   function tlTouch(name) {
     if (!state.timeline.tracks.has(name)) return;
     tlSetKey(name, state.time, state.values[name]);
@@ -3525,7 +3413,7 @@ void main() {
     requestRender();
   }
 
-  /** Muestra en los campos del panel 4 el valor que toca en este tiempo. */
+  /** Valor del tiempo en el panel 4. */
   function tlSyncInputs() {
     for (const [name, meta] of state.paramInputs) {
       const v = tlSample(name, state.time);
@@ -3567,7 +3455,7 @@ void main() {
     }
   }
 
-  /** Rehace la columna de nombres y el tamaño del lienzo de la timeline. */
+  /** Rehace la columna de nombres. */
   function syncTimeline() {
     const cv = $('timeline');
     if (!cv) return;
@@ -3615,7 +3503,7 @@ void main() {
     ctx.fillStyle = C.tlBg;
     ctx.fillRect(0, 0, W, H);
 
-    // una línea por cuadro (si el zoom es muy chico, cada N cuadros)
+    // una línea por cuadro
     const step = px >= 5 ? 1 : Math.ceil(5 / px);
     ctx.lineWidth = 1;
     ctx.strokeStyle = C.tlGrid;
@@ -3627,7 +3515,7 @@ void main() {
     }
     ctx.stroke();
 
-    // marquitas de cuadro dentro de la regla
+    // marcas de cuadro
     ctx.strokeStyle = C.tlTick;
     ctx.beginPath();
     for (let f = 0; f <= frames; f += step) {
@@ -3637,7 +3525,7 @@ void main() {
     }
     ctx.stroke();
 
-    // una marca por segundo: más visible y con etiqueta
+    // una marca por segundo
     ctx.font = '10px ui-monospace, monospace';
     ctx.textBaseline = 'top';
     for (let s = 0; s * fps <= frames; s++) {
@@ -3651,7 +3539,7 @@ void main() {
       ctx.fillText(s + 's', x + 3, 4);
     }
 
-    // pistas: una fila por parámetro animado
+    // pistas
     names.forEach((n, i) => {
       const y = TL_RULER + i * TL_ROW + Math.round(TL_ROW / 2);
       ctx.strokeStyle = C.tlLine;
@@ -3675,7 +3563,7 @@ void main() {
       }
     });
 
-    // cursor de tiempo
+    // cursor
     const hx = state.time * fps * px;
     if (hx >= 0 && hx <= W) {
       ctx.strokeStyle = C.tlCursor;
@@ -3778,16 +3666,14 @@ void main() {
     $('tlDelKey').addEventListener('click', tlDeleteSelected);
   }
 
-  /* ================================================================ *
-   * 9b. Vista del lienzo: mover, zoom y tema claro/oscuro
-   * ================================================================ */
+  // 9c. Vista del lienzo
   const VIEW_MIN = 0.1;
   const VIEW_MAX = 24;
   const THEME_KEY = 'shaderStudio.theme';
   const viewport = { scale: 1, x: 0, y: 0 };
   let themeCache = null;
 
-  /** Colores del tema para lo que se dibuja en canvas (la timeline). */
+  /** Colores del tema para el canvas. */
   function themeColors() {
     if (themeCache) return themeCache;
     const cs = getComputedStyle(document.documentElement);
@@ -3834,7 +3720,7 @@ void main() {
     return 'dark';
   }
 
-  /** Porcentaje real: 100 % es un píxel de la imagen por cada píxel CSS. */
+  /** Zoom real. */
   function zoomPercent() {
     const view = $('view');
     if (!view || !state.W || !view.clientWidth) return Math.round(viewport.scale * 100);
@@ -3846,11 +3732,7 @@ void main() {
     if (out) out.textContent = zoomPercent() + ' %';
   }
 
-  /**
-   * Si el navegador tiene que agrandar el bitmap (el lienzo ocupa más píxeles de
-   * pantalla que los que tiene), «pixelated» evita la copia borrosa. Al achicar,
-   * en cambio, conviene el suavizado normal.
-   */
+  /** pixelated solo al agrandar. */
   function updateViewRendering() {
     const cv = $('view');
     if (!cv) return;
@@ -3860,7 +3742,7 @@ void main() {
     if (cv.style.imageRendering !== next) cv.style.imageRendering = next;
   }
 
-  /** Aplica zoom y desplazamiento al canvas visible (no toca los píxeles ni la exportación). */
+  /** Aplica zoom y desplazamiento. */
   function applyView() {
     const cv = $('view');
     if (!cv) return;
@@ -3870,7 +3752,7 @@ void main() {
     updateZoomLabel();
   }
 
-  /** 100 % real: la imagen se ve con todos sus píxeles, sin agrandar ni achicar. */
+  /** 100 % real. */
   function actualView() {
     const view = $('view');
     const w = view ? view.clientWidth : 0;
@@ -3882,7 +3764,7 @@ void main() {
     requestRender();
   }
 
-  /** Cambia el zoom dejando quieto el punto del lienzo que está bajo el cursor. */
+  /** Zoom con el cursor quieto. */
   function setViewZoom(next, clientX, clientY) {
     const s = clamp(next, VIEW_MIN, VIEW_MAX);
     if (Math.abs(s - viewport.scale) < 1e-6) return;
@@ -3901,17 +3783,12 @@ void main() {
     applyView();
   }
 
-  /**
-   * Tamaño en CSS del lienzo: encaja en el stage (el zoom se aplica después con
-   * la transform). Al fijarlo acá, el bitmap de la vista puede cambiar de tamaño
-   * sin mover el layout.
-   */
+  /** Tamaño CSS del lienzo. */
   function layoutView() {
     const view = $('view');
     const stage = $('stage');
     if (!view || !stage) return;
-    // El alto de la vista lo limita styles.css (.stage canvas max-height: 58vh):
-    // se descuenta acá para que el recuadro quede con la proporción exacta.
+    // el alto real lo limita 58vh
     const availW = Math.max(32, stage.clientWidth - 28);
     const availH = Math.max(32, Math.round(window.innerHeight * 0.58) - 28);
     const f = Math.min(1, availW / state.W, availH / state.H);
@@ -3929,7 +3806,7 @@ void main() {
     const stage = $('stage');
     const cv = $('view');
 
-    // rueda = zoom alrededor del cursor
+    // rueda = zoom
     stage.addEventListener('wheel', (e) => {
       if (e.target.closest && e.target.closest('.stage-tools')) return;
       e.preventDefault();
@@ -3937,7 +3814,7 @@ void main() {
       setViewZoom(viewport.scale * Math.exp(-d * 0.0015), e.clientX, e.clientY);
     }, { passive: false });
 
-    // arrastrar con el mouse = mover
+    // arrastrar = mover
     let drag = null;
     cv.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.button !== 1) return;
@@ -3973,9 +3850,7 @@ void main() {
     applyView();
   }
 
-  /* ================================================================ *
-   * 10. Bucle de animación
-   * ================================================================ */
+  // 10. Bucle de animación
   function tick(now) {
     const dt = state.lastTs ? Math.min(0.12, (now - state.lastTs) / 1000) : 0;
     state.lastTs = now;
@@ -3983,7 +3858,7 @@ void main() {
     if (state.playing && !state.exporting && timeActive()) {
       const dur = tlDur();
       state.time += dt * state.speed;
-      // la vista da la vuelta en la duración de exportación (lo mismo que se exporta)
+      // la vista sigue la duración de exportación
       if (dur > 0) state.time = state.time % dur;
       const el = $('time');
       el.max = String(dur);
@@ -4010,9 +3885,7 @@ void main() {
     requestAnimationFrame(tick);
   }
 
-  /* ================================================================ *
-   * 11. Eventos
-   * ================================================================ */
+  // 11. Eventos
   function wireEvents() {
     const canvasEl = $('view');
 
@@ -4078,9 +3951,9 @@ void main() {
     });
     $('sheetAnim').addEventListener('change', (e) => setSheetAnim(Number(e.target.value)));
     $('sheetFrame').addEventListener('input', (e) => {
-      // el cuadro se lee antes de frenar: syncSheetUI vuelve a escribir el slider
+      // lee el cuadro antes de frenar
       const cuadro = Number(e.target.value);
-      // al elegir un cuadro a mano se frena todo, igual que el botón del timeline
+      // elegir cuadro frena
       if (state.sheet) setPlaying(false);
       setSheetFrame(cuadro);
     });
@@ -4217,7 +4090,7 @@ void main() {
     $('imageFile').click();
   }
 
-  /** Un solo estado de reproducción: shader, timeline y cuadro de la hoja. */
+  /** Un solo estado de reproducción. */
   function setPlaying(on) {
     if (state.playing === !!on) return;
     state.playing = !!on;
@@ -4231,12 +4104,9 @@ void main() {
     setPlaying(!state.playing);
   }
 
-  /* ================================================================ *
-   * 12. Arranque
-   * ================================================================ */
+  // 12. Arranque
 
-  /* Aviso al cerrar: el proyecto vive solo en esta pestaña, nada se guarda solo.
-     Controles de vista (tiempo, zoom, nombre del preset) no disparan el aviso. */
+  /* Aviso al cerrar: nada se guarda solo. */
   const UNLOAD_IGNORE = /^(presetName|tlZoom|time|speed|sheetFrame|fragFile|vertFile|imageFile|sheetFile|spritemapFile)$/;
   let dirty = false;
 
@@ -4280,7 +4150,7 @@ void main() {
     requestAnimationFrame(tick);
   }
 
-  // expuesto para pruebas automáticas desde la consola
+  // para pruebas automáticas
   window.ShaderStudio = {
     state: state, grabFrame: grabFrame, exportWebp: exportWebp, applyShader: applyShader,
     loadVertFile: loadVertFile, clearVert: clearVert, preprocessVert: preprocessVert, vertVaryingList: vertVaryingList,
