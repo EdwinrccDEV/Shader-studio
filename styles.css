@@ -409,6 +409,24 @@ button.small { font-size: 14px; padding: 4px 10px 5px; }
 
 button.danger, #clearImage { background: var(--red); color: var(--red-fg); }
 
+a.guide-link {
+  display: inline-flex;
+  align-items: center;
+  font-size: 18px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ghost-fg);
+  background: var(--ghost);
+  border: 2px solid var(--border-hover);
+  border-radius: 3px;
+  padding: 8px 18px 9px;
+  transition: filter 0.1s ease;
+}
+a.guide-link:hover { filter: brightness(1.1); }
+a.guide-link:active { filter: brightness(0.9); }
+a.guide-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* ---------- campos ---------- */
 input, select, textarea {
   font: inherit;
