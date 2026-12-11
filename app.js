@@ -1757,16 +1757,23 @@ void main() {
 
     const view = $('view');
     const dpr = window.devicePixelRatio || 1;
-    const bw = clamp(Math.round(view.clientWidth * viewport.scale * dpr), 1, state.W);
-    const bh = clamp(Math.round(view.clientHeight * viewport.scale * dpr), 1, state.H);
+    // Un solo factor para ancho y alto: si se calculan por separado y el CSS
+    // recorta el alto, la vista se estira y se ve borrosa.
+    const perPixel = view.clientWidth ? (view.clientWidth * viewport.scale) / state.W : 1;
+    const bw = clamp(Math.round(state.W * perPixel * dpr), 1, state.W);
+    const bh = clamp(Math.round(state.H * perPixel * dpr), 1, state.H);
     if (view.width !== bw || view.height !== bh) {
       view.width = bw;
       view.height = bh;
+      updateViewRendering();
     }
 
     const ctx = state.view2d;
     ctx.clearRect(0, 0, bw, bh);
-    ctx.imageSmoothingEnabled = true;
+    // A 100 % el bitmap mide lo mismo que la imagen: copiar sin filtro deja los
+    // píxeles intactos. Al achicar sí conviene suavizar.
+    const oneToOne = bw === state.W && bh === state.H;
+    ctx.imageSmoothingEnabled = !oneToOne;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(full.canvas, 0, 0, state.W, state.H, 0, 0, bw, bh);
   }
@@ -3843,12 +3850,27 @@ void main() {
     if (out) out.textContent = zoomPercent() + ' %';
   }
 
+  /**
+   * Si el navegador tiene que agrandar el bitmap (el lienzo ocupa más píxeles de
+   * pantalla que los que tiene), «pixelated» evita la copia borrosa. Al achicar,
+   * en cambio, conviene el suavizado normal.
+   */
+  function updateViewRendering() {
+    const cv = $('view');
+    if (!cv) return;
+    const shown = cv.clientWidth * viewport.scale;
+    const crisp = cv.width > 0 && shown > cv.width * 1.001;
+    const next = crisp ? 'pixelated' : '';
+    if (cv.style.imageRendering !== next) cv.style.imageRendering = next;
+  }
+
   /** Aplica zoom y desplazamiento al canvas visible (no toca los píxeles ni la exportación). */
   function applyView() {
     const cv = $('view');
     if (!cv) return;
     cv.style.transform = 'translate(' + viewport.x.toFixed(1) + 'px, ' + viewport.y.toFixed(1) + 'px) scale(' +
       viewport.scale.toFixed(4) + ')';
+    updateViewRendering();
     updateZoomLabel();
   }
 
@@ -3892,8 +3914,10 @@ void main() {
     const view = $('view');
     const stage = $('stage');
     if (!view || !stage) return;
-    const availW = Math.max(32, stage.clientWidth - 24);
-    const availH = Math.max(32, Math.round(window.innerHeight * 0.6));
+    // El alto de la vista lo limita styles.css (.stage canvas max-height: 58vh):
+    // se descuenta acá para que el recuadro quede con la proporción exacta.
+    const availW = Math.max(32, stage.clientWidth - 28);
+    const availH = Math.max(32, Math.round(window.innerHeight * 0.58) - 28);
     const f = Math.min(1, availW / state.W, availH / state.H);
     view.style.width = Math.max(1, Math.round(state.W * f)) + 'px';
     view.style.height = Math.max(1, Math.round(state.H * f)) + 'px';
