@@ -399,7 +399,9 @@
 
         /** Libera las imágenes sin esperar al recolector. El atlas ya no se puede volver a dibujar. */
         dispose() {
-            for (const image of new Set([...this.sprites.values()].map(s => s.image))) image.close();
+            for (const image of new Set([...this.sprites.values()].map(s => s.image))) {
+                if (image && typeof image.close === 'function') image.close(); // ImageBitmap; el canvas del .astc no tiene close
+            }
             this.sprites.clear();
         }
 
@@ -744,7 +746,7 @@
 
     const dirOf = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
     const baseOf = path => path.slice(path.lastIndexOf('/') + 1);
-    const isImage = path => /\.(png|webp)$/i.test(path);
+    const isImage = path => /\.(png|webp|jpe?g|astc)$/i.test(path);
 
     /** Abre los ZIP y devuelve una lista plana de { path, blob() }. */
     async function expandFiles(files) {
@@ -801,6 +803,15 @@
     }
 
     async function loadImage(entry) {
+        // El atlas puede venir en .astc (ports móviles): se decodifica a canvas.
+        if (/\.astc$/i.test(baseOf(entry.path))) {
+            if (!window.ASTC) throw new Error('image: falta lib/astc.js para leer el atlas .astc.');
+            try {
+                return await window.ASTC.canvasFromBlob(await entry.blob());
+            } catch (e) {
+                throw new Error(`image: no se pudo decodificar "${baseOf(entry.path)}" (${e.message}).`);
+            }
+        }
         try {
             // ImageBitmap y no <img>: el navegador puede descartar una <img> ya descomprimida y repetir
             // ese trabajo en cada frame.

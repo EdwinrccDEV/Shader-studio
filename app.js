@@ -2256,39 +2256,62 @@ void main() {
     return [img.naturalWidth || img.width || 0, img.naturalHeight || img.height || 0];
   }
 
+  /** Aplica una imagen ya decodificada (Image o canvas) al lienzo y a la hoja. */
+  function useLoadedImage(img, name, bytes) {
+    // Si había un XML esperando su imagen, esta completa el spritesheet.
+    const pending = state.sheetPending;
+    if (pending) {
+      state.sheetPending = null;
+      applySheet(pending.parsed, img, pending.name, name);
+      return;
+    }
+    const size = imageSize(img);
+    const iw = size[0];
+    const ih = size[1];
+    state.image = img;
+    clearSheet();
+    $('imageInfo').textContent = name + ' — ' + iw + '×' + ih +
+      (bytes ? ' · ' + (bytes / 1024).toFixed(0) + ' KB' : '');
+    // El lienzo toma el tamaño de la imagen al importarla: es el mismo ajuste
+    // que el botón «Usar tamaño de la imagen», así que ya no hace falta tocarlo.
+    if (iw !== state.W || ih !== state.H) {
+      state.W = iw;
+      state.H = ih;
+      $('canvasW').value = String(iw);
+      $('canvasH').value = String(ih);
+      resizeTargets();
+      resetView();
+    }
+    refreshImageTexture();
+    checkShaderAlpha();
+    requestRender();
+  }
+
+  /** Carga un .astc: se decodifica a un canvas y sigue como cualquier imagen. */
+  function loadAstcImage(file) {
+    if (!window.ASTC) {
+      $('imageInfo').textContent = 'No se cargó lib/astc.js: no se pueden abrir .astc.';
+      return;
+    }
+    $('imageInfo').textContent = 'Decodificando ' + file.name + '…';
+    window.ASTC.canvasFromBlob(file).then((canvas) => {
+      useLoadedImage(canvas, file.name, file.size);
+    }).catch((err) => {
+      $('imageInfo').textContent = 'ASTC: ' + ((err && err.message) || err);
+    });
+  }
+
   function loadImageFile(file) {
-    if (!file || !/^image\//.test(file.type || '')) return;
+    if (!file) return;
+    if (window.ASTC && window.ASTC.isAstcFile(file)) {
+      loadAstcImage(file);
+      return;
+    }
+    if (!/^image\//.test(file.type || '')) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      // Si había un XML esperando su PNG, esta imagen completa el spritesheet.
-      const pending = state.sheetPending;
-      if (pending) {
-        state.sheetPending = null;
-        applySheet(pending.parsed, img, pending.name, file.name);
-        URL.revokeObjectURL(url);
-        return;
-      }
-      const size = imageSize(img);
-      const iw = size[0];
-      const ih = size[1];
-      state.image = img;
-      clearSheet();
-      $('imageInfo').textContent = file.name + ' — ' + iw + '×' + ih +
-        ' · ' + (file.size / 1024).toFixed(0) + ' KB';
-      // El lienzo toma el tamaño de la imagen al importarla: es el mismo ajuste
-      // que el botón «Usar tamaño de la imagen», así que ya no hace falta tocarlo.
-      if (iw !== state.W || ih !== state.H) {
-        state.W = iw;
-        state.H = ih;
-        $('canvasW').value = String(iw);
-        $('canvasH').value = String(ih);
-        resizeTargets();
-        resetView();
-      }
-      refreshImageTexture();
-      checkShaderAlpha();
-      requestRender();
+      useLoadedImage(img, file.name, file.size);
       URL.revokeObjectURL(url);
     };
     img.onerror = () => {
@@ -2558,6 +2581,7 @@ void main() {
   function loadSheetFiles(files) {
     const list = Array.from(files || []);
     const xmlFile = list.filter((f) => /\.xml$/i.test(f.name || '') || /xml/i.test(f.type || ''))[0];
+    const astcFile = list.filter((f) => window.ASTC && window.ASTC.isAstcFile(f))[0];
     const imgFile = list.filter((f) => /^image\//.test(f.type || ''))[0];
     if (!xmlFile) {
       $('imageInfo').textContent = 'Elegí el XML del spritesheet (Sparrow).';
@@ -2571,6 +2595,19 @@ void main() {
         $('imageInfo').textContent = String((err && err.message) || err);
         return;
       }
+      if (astcFile) {
+        if (!window.ASTC) {
+          $('imageInfo').textContent = 'No se cargó lib/astc.js: no se pueden abrir .astc.';
+          return;
+        }
+        $('imageInfo').textContent = 'Decodificando ' + astcFile.name + '…';
+        window.ASTC.canvasFromBlob(astcFile).then((canvas) => {
+          applySheet(parsed, canvas, xmlFile.name, astcFile.name);
+        }).catch((err) => {
+          $('imageInfo').textContent = 'ASTC: ' + ((err && err.message) || err);
+        });
+        return;
+      }
       if (imgFile) {
         const url = URL.createObjectURL(imgFile);
         const img = new Image();
@@ -2580,13 +2617,13 @@ void main() {
         };
         img.onerror = () => {
           URL.revokeObjectURL(url);
-          $('imageInfo').textContent = 'No se pudo abrir el PNG del spritesheet.';
+          $('imageInfo').textContent = 'No se pudo abrir la imagen del spritesheet.';
         };
         img.src = url;
         return;
       }
       // Sin PNG en este lote: si ya hay una hoja cargada se reusa esa imagen.
-      const loaded = state.sheet ? state.sheet.image : (state.image && state.image.naturalWidth ? state.image : null);
+      const loaded = state.sheet ? state.sheet.image : (state.image && imageSize(state.image)[0] ? state.image : null);
       if (loaded) {
         applySheet(parsed, loaded, xmlFile.name, '');
         return;
@@ -3794,14 +3831,37 @@ void main() {
     return 'dark';
   }
 
+  /** Porcentaje real: 100 % es un píxel de la imagen por cada píxel CSS. */
+  function zoomPercent() {
+    const view = $('view');
+    if (!view || !state.W || !view.clientWidth) return Math.round(viewport.scale * 100);
+    return Math.round((view.clientWidth * viewport.scale / state.W) * 100);
+  }
+
+  function updateZoomLabel() {
+    const out = $('zoomVal');
+    if (out) out.textContent = zoomPercent() + ' %';
+  }
+
   /** Aplica zoom y desplazamiento al canvas visible (no toca los píxeles ni la exportación). */
   function applyView() {
     const cv = $('view');
     if (!cv) return;
     cv.style.transform = 'translate(' + viewport.x.toFixed(1) + 'px, ' + viewport.y.toFixed(1) + 'px) scale(' +
       viewport.scale.toFixed(4) + ')';
-    const out = $('zoomVal');
-    if (out) out.textContent = Math.round(viewport.scale * 100) + ' %';
+    updateZoomLabel();
+  }
+
+  /** 100 % real: la imagen se ve con todos sus píxeles, sin agrandar ni achicar. */
+  function actualView() {
+    const view = $('view');
+    const w = view ? view.clientWidth : 0;
+    if (!w) return;
+    viewport.scale = clamp(state.W / w, VIEW_MIN, VIEW_MAX);
+    viewport.x = 0;
+    viewport.y = 0;
+    applyView();
+    requestRender();
   }
 
   /** Cambia el zoom dejando quieto el punto del lienzo que está bajo el cursor. */
@@ -3837,6 +3897,7 @@ void main() {
     const f = Math.min(1, availW / state.W, availH / state.H);
     view.style.width = Math.max(1, Math.round(state.W * f)) + 'px';
     view.style.height = Math.max(1, Math.round(state.H * f)) + 'px';
+    updateZoomLabel();
   }
 
   function zoomStep(factor) {
@@ -3882,7 +3943,8 @@ void main() {
 
     $('zoomIn').addEventListener('click', () => zoomStep(1.25));
     $('zoomOut').addEventListener('click', () => zoomStep(1 / 1.25));
-    $('zoomVal').addEventListener('click', resetView);
+    $('zoomVal').addEventListener('click', actualView);
+    $('zoomFit').addEventListener('click', resetView);
     $('themeBtn').addEventListener('click', () => applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true));
 
     window.addEventListener('resize', () => { layoutView(); applyView(); });
@@ -4108,7 +4170,7 @@ void main() {
         return;
       }
       const f = files[0];
-      if (/^image\//.test(f.type)) loadImageFile(f);
+      if ((window.ASTC && window.ASTC.isAstcFile(f)) || /^image\//.test(f.type)) loadImageFile(f);
       else if (/\.vert$/i.test(f.name || '')) loadVertFile(f);
       else loadFragFile(f);
     });

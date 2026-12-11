@@ -15,7 +15,7 @@
     <em>shaders de Friday Night Funkin' (.frag / .vert) → PNG y WebP animado</em>
   </div>
   <div class="spacer"></div>
-  <div class="tip">Arrastrá <kbd>.frag</kbd> / <kbd>.vert</kbd>, imagen, spritesheet (XML + PNG) o spritemap (JSON + PNG) · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá para mover</div>
+  <div class="tip">Arrastrá <kbd>.frag</kbd> / <kbd>.vert</kbd>, imagen (PNG, WebP, .astc), spritesheet (XML + imagen) o spritemap (JSON + imagen) · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá para mover</div>
 </header>
 
 <main class="app">
@@ -26,8 +26,9 @@
       <canvas id="view" width="512" height="512"></canvas>
       <div class="stage-tools" role="group" aria-label="Vista del lienzo">
         <button type="button" class="tool" id="zoomOut" title="Alejar el lienzo" aria-label="Alejar">−</button>
-        <button type="button" class="tool zoomval" id="zoomVal" title="Volver al 100 % y centrar">100 %</button>
+        <button type="button" class="tool zoomval" id="zoomVal" title="Ver al 100 % real (1 píxel de la imagen = 1 píxel de pantalla) y centrar">100 %</button>
         <button type="button" class="tool" id="zoomIn" title="Acercar el lienzo" aria-label="Acercar">+</button>
+        <button type="button" class="tool" id="zoomFit" title="Ajustar la imagen al espacio">Ajustar</button>
         <span class="sep" aria-hidden="true"></span>
         <button type="button" class="tool" id="themeBtn" title="Pasar a modo claro" aria-label="Cambiar tema">☀</button>
       </div>
@@ -145,10 +146,10 @@
         </div>
         <div class="hint" id="imageInfo">Sin imagen: el efecto se aplica solo sobre el fondo.</div>
         <div class="row">
-          <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG del spritesheet">Cargar spritesheet (XML + PNG)…</button>
+          <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG o .astc del spritesheet">Cargar spritesheet (XML + PNG)…</button>
         </div>
         <div class="row">
-          <button type="button" class="ghost small" id="openSpritemap" title="Animation.json + spritemapN.json + PNG de Adobe Animate (el formato de Codename Engine y de Psych con flxanimate)">Cargar spritemap (JSON + PNG)…</button>
+          <button type="button" class="ghost small" id="openSpritemap" title="Animation.json + spritemapN.json + PNG o .astc de Adobe Animate (el formato de Codename Engine y de Psych con flxanimate)">Cargar spritemap (JSON + PNG)…</button>
         </div>
         <div class="hint">
           Con el XML o el spritemap se muestra <strong>un cuadro a la vez</strong>: el lienzo dibuja solo el recorte o el cuadro elegido.
@@ -312,10 +313,13 @@
 
 <input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />
 <input type="file" id="vertFile" accept=".vert,.glsl,.txt,text/plain" hidden />
-<input type="file" id="imageFile" accept="image/*" hidden />
-<input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,image/*" multiple hidden />
-<input type="file" id="spritemapFile" accept=".json,application/json,image/*" multiple hidden />
+<input type="file" id="imageFile" accept=".png,.jpg,.jpeg,.webp,.astc,image/*" hidden />
+<input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,.astc,image/*" multiple hidden />
+<input type="file" id="spritemapFile" accept=".json,application/json,.png,.jpg,.jpeg,.webp,.astc,image/*" multiple hidden />
 
+<script src="lib/astc-wasm-binary.js" defer></script>
+<script src="lib/astc-wasm.js" defer></script>
+<script src="lib/astc.js" defer></script>
 <script src="spritemap.js" defer></script>
 <script src="app.js" defer></script>
 </body>
