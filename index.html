@@ -14,8 +14,6 @@
     <h1>Shader <span>Studio</span></h1>
     <em>shaders de Friday Night Funkin' (.frag / .vert) → PNG y WebP animado</em>
   </div>
-  <div class="spacer"></div>
-  <div class="tip">Arrastrá <kbd>.frag</kbd> / <kbd>.vert</kbd>, imagen (PNG, WebP, .astc), spritesheet (XML + imagen) o spritemap (JSON + imagen) · <kbd>espacio</kbd> play/pausa · rueda = zoom · arrastrá para mover</div>
 </header>
 
 <main class="app">
@@ -112,7 +110,7 @@
           <button type="button" class="ghost small" id="deletePreset" disabled>Borrar preset guardado</button>
         </div>
 
-        <div class="hint" id="presetInfo">Los presets se guardan en este navegador, no en el proyecto.</div>
+        <div class="hint" id="presetInfo">Los presets se guardan en el navegador.</div>
 
         <div class="field">
           <label for="fragSource">Código del shader</label>
@@ -130,7 +128,7 @@
         <div class="status" id="shaderStatus"></div>
 
         <details class="code" id="glslBox">
-          <summary>Ver GLSL compilado (con el preámbulo de Flixel)</summary>
+          <summary>GLSL compilado (preámbulo de Flixel)</summary>
           <pre id="glslOut"></pre>
         </details>
       </div>
@@ -144,7 +142,7 @@
           <button type="button" id="openImage">Cargar imagen…</button>
           <button type="button" class="ghost small" id="clearImage">Quitar</button>
         </div>
-        <div class="hint" id="imageInfo">Sin imagen: el efecto se aplica solo sobre el fondo.</div>
+        <div class="hint" id="imageInfo">Sin imagen cargada.</div>
         <div class="row">
           <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG o .astc del spritesheet">Cargar spritesheet (XML + PNG)…</button>
         </div>
@@ -152,7 +150,7 @@
           <button type="button" class="ghost small" id="openSpritemap" title="Animation.json + spritemapN.json + PNG o .astc de Adobe Animate (el formato de Codename Engine y de Psych con flxanimate)">Cargar spritemap (JSON + PNG)…</button>
         </div>
         <div class="hint">
-          Con el XML o el spritemap se muestra <strong>un cuadro a la vez</strong>: el lienzo dibuja solo el recorte o el cuadro elegido.
+          El XML o el spritemap dibujan <strong>un cuadro a la vez</strong>.
         </div>
         <div class="sheet-panel" id="sheetPanel" hidden>
           <div class="field">
@@ -169,8 +167,7 @@
           <div class="hint warn">⚠ El WebP exporta <b>solo la animación elegida</b>, no la hoja ni las demás.</div>
         </div>
         <div class="hint">
-          Los que leen <code>bitmap</code> (como <em>Glitch</em>) necesitan imagen; los demás
-          (como <em>Fuego</em>) van solos.
+          Los shaders que leen <code>bitmap</code> (como <em>Glitch</em>) requieren imagen.
         </div>
       </div>
     </section>
@@ -247,7 +244,7 @@
           <div class="key-row">
             <input type="checkbox" id="keyBg" title="Activa o desactiva remover el color elegido" />
             <input type="color" id="keyColor" value="#000000" title="Color del fondo a quitar" />
-            <span class="hint">Quita el color elegido y deja el resto igual.</span>
+            <span class="hint">Quita el color elegido.</span>
           </div>
         </div>
         <div class="field">
@@ -303,13 +300,6 @@
 
   </div>
 </main>
-
-<footer class="foot">
-  Los <code>.frag</code> se compilan tal cual vienen de Flixel/OpenFL: <code>#pragma header</code>,
-  <code>openfl_TextureCoordv</code>, <code>flixel_texture2D</code>, <code>iTime</code> y
-  <code>bitmap</code> se resuelven solos. Los <code>.vert</code> de escenario de OpenFL
-  (<code>openfl_Position</code>, <code>openfl_Matrix</code>, <code>openfl_TextureCoord</code>) también. Todo se procesa localmente.
-</footer>
 
 <input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />
 <input type="file" id="vertFile" accept=".vert,.glsl,.txt,text/plain" hidden />

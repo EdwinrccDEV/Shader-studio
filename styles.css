@@ -184,23 +184,13 @@ header.top {
   color: var(--fg);
 }
 .brand h1 span { color: var(--head-fg); }
-.brand em, .tip, .hint, .field > label, .label, .stage-bar, summary {
+.brand em, .hint, .field > label, .label, .stage-bar, summary {
   color: var(--muted);
   font-size: 15px;
   font-style: normal;
 }
 .brand em { letter-spacing: 0.4px; }
 .spacer { flex: 1; }
-.tip { flex: 0 1 520px; margin-left: auto; text-align: right; }
-.tip kbd {
-  font-family: var(--mono);
-  font-size: 11px;
-  padding: 1px 5px;
-  border: 2px solid var(--border);
-  border-radius: 3px;
-  background: var(--panel);
-  color: var(--fg);
-}
 
 /* ---------- layout ---------- */
 .app {
@@ -756,28 +746,11 @@ details.code pre {
   transition: width 0.1s linear;
 }
 
-footer.foot {
-  margin-top: 22px;
-  padding-top: 12px;
-  border-top: 2px solid var(--border);
-  color: var(--dim-2);
-  font-size: 14px;
-}
-footer.foot code {
-  font-family: var(--mono);
-  font-size: 11px;
-  padding: 0 4px;
-  border-radius: 2px;
-  background: var(--panel);
-  color: var(--code);
-}
-
 /* pantallas angostas: botones más altos, como en el móvil */
 @media (max-width: 620px) {
   body { padding: 0 12px 36px; font-size: 17px; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .brand h1 { font-size: 23px; }
-  .tip { text-align: left; }
   button { padding: 8px 14px 9px; }
   button.small { padding: 7px 11px 8px; }
   section.card > h2 { font-size: 18px; }

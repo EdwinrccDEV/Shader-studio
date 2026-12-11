@@ -1919,10 +1919,9 @@ void main() {
       checkShaderAlpha();
       status.className = 'status ok';
       const ignoredIncludes = (String(src).match(/^[ \t]*#(?:include|import)\b/gm) || []).length;
-      status.textContent = 'Shader "' + state.shaderLabel + '" compilado y aplicado.' +
-        (floatCount ? ' Se agregaron ' + floatCount + ' conversiones int → float: WebGL no las hace solo.' : '') +
-        (ignoredIncludes ? ' Se ignoraron ' + ignoredIncludes + ' #include/#import (el estudio no puede leer archivos sueltos).' : '') +
-        (sprite ? '' : ' No usa la imagen: podés exportar el efecto solo.') +
+      status.textContent = 'Shader compilado.' +
+        (floatCount ? ' Conversiones int → float: ' + floatCount + '.' : '') +
+        (ignoredIncludes ? ' #include/#import ignorados: ' + ignoredIncludes + '.' : '') +
         (state.vertSource ? ' Vertex shader: ' + state.vertName + '.' : '');
       return true;
     } catch (err) {
@@ -2131,8 +2130,8 @@ void main() {
 
     if (!state.hasTime && !anim) {
       webpBtn.disabled = true;
-      info.textContent = 'Shader estático (no usa iTime): 1 cuadro, ' + state.W + '×' + state.H +
-        '. Usá “Exportar PNG”.';
+      info.textContent = 'Shader estático: 1 cuadro de ' + state.W + '×' + state.H +
+        '. Usá Exportar PNG.';
       syncTimeline();
       return;
     }
@@ -2215,17 +2214,14 @@ void main() {
         syncOutputUI();
         present();
       }
-      warn.textContent = 'Este shader no escribe alfa: todo el cuadro sale con alfa 0 y el archivo ' +
-        'quedaría transparente (o el efecto se perdería sobre el fondo). Usá “Desde el brillo” ' +
-        'para que el alfa salga del color, o cargá una imagen con alfa.';
+      warn.textContent = 'Shader sin alfa: el cuadro sale transparente. Canal alfa en “Desde el brillo”.';
     } else if (flatOpaque) {
       if (!state.alphaTouched && state.output.alpha !== 'source') {
         state.output.alpha = 'source';
         syncOutputUI();
         present();
       }
-      warn.textContent = 'Este shader devuelve alfa 1 en todo el cuadro: el fondo que pinta tapa ' +
-        'al sprite. Canal alfa en “Del cuadro” para recortar el resultado al alfa original.';
+      warn.textContent = 'Shader con alfa 1 en todo el cuadro: el fondo tapa el sprite. Canal alfa en “Del cuadro”.';
     } else {
       warn.textContent = '';
     }
@@ -2897,13 +2893,13 @@ void main() {
   function saveCurrentPreset() {
     const src = $('fragSource').value;
     if (!src.trim()) {
-      presetHint('No hay código en el editor para guardar.');
+      presetHint('No hay código para guardar.');
       return;
     }
     const suggested = String(state.shaderLabel || 'preset').replace(/\.(frag|glsl)$/i, '');
     const name = ($('presetName').value.trim() || suggested).slice(0, 60);
     if (!name) {
-      presetHint('Poné un nombre para el preset.');
+      presetHint('Falta el nombre del preset.');
       return;
     }
     const list = savedPresets();
@@ -2913,12 +2909,12 @@ void main() {
     if (at >= 0) list[at] = entry;
     else list.push(entry);
     if (!storePresets(list)) {
-      presetHint('El navegador no dejó guardar: localStorage está bloqueado o sin espacio.');
+      presetHint('No se pudo guardar: almacenamiento bloqueado o sin espacio.');
       return;
     }
     $('presetName').value = name;
     refreshPresetSelect('local:' + name);
-    presetHint('Preset "' + name + '" guardado en este navegador (' + list.length + ' en total).');
+    presetHint('Preset "' + name + '" guardado (' + list.length + ' en total).');
   }
 
   function deleteCurrentPreset() {
@@ -4096,7 +4092,7 @@ void main() {
     $('clearImage').addEventListener('click', () => {
       state.image = null;
       clearSheet();
-      $('imageInfo').textContent = 'Sin imagen: el lienzo queda transparente y el efecto se aplica solo.';
+      $('imageInfo').textContent = 'Sin imagen cargada.';
       refreshImageTexture();
       checkShaderAlpha();
       requestRender();
