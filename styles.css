@@ -562,6 +562,7 @@ textarea {
   pointer-events: none;
   color: var(--fg);
   font: 12px/1.45 var(--mono);
+  letter-spacing: 0;
   white-space: pre;
   tab-size: 4;
 }

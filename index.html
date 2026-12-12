@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Shader Studio — shaders .frag de FNF a PNG / WebP</title>
+<title>Shader Studio — shaders .frag y .gdshader a PNG / WebP</title>
 <link rel="icon" type="image/png" href="windowIcon.png" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -12,7 +12,7 @@
 <header class="top">
   <div class="brand">
     <h1>Shader <span>Studio</span></h1>
-    <em>shaders de Friday Night Funkin' (.frag / .vert) → PNG y WebP animado</em>
+    <em>shaders de FNF (.frag / .vert) y de Godot (.gdshader) → PNG y WebP animado</em>
   </div>
   <span class="spacer"></span>
   <a class="guide-link" href="https://github.com/EdwinrccDEV/Shader-studio/blob/main/README.md" target="_blank" rel="noopener">Guía</a>
@@ -35,7 +35,7 @@
       <div class="stage-empty" id="stageEmpty">
         <div>
           <strong>Sin lienzo todavía</strong><br />
-          Cargá un <code>.frag</code> o una imagen.<br />
+          Cargá un <code>.frag</code>, un <code>.gdshader</code> o una imagen.<br />
           Ejemplos listos: <em>Fuego</em> y <em>Glitch</em>.
         </div>
       </div>
@@ -84,7 +84,7 @@
           </div>
           <div class="field">
             <label>&nbsp;</label>
-            <button type="button" id="openFrag">Cargar .frag…</button>
+            <button type="button" id="openFrag" title="Abre .frag, .glsl o .gdshader (Godot canvas_item)">Cargar shader…</button>
           </div>
           <div class="field" hidden>
             <label>&nbsp;</label>
@@ -303,7 +303,7 @@
   </div>
 </main>
 
-<input type="file" id="fragFile" accept=".frag,.glsl,.txt,text/plain" hidden />
+<input type="file" id="fragFile" accept=".frag,.glsl,.gdshader,.txt,text/plain" hidden />
 <input type="file" id="vertFile" accept=".vert,.glsl,.txt,text/plain" hidden />
 <input type="file" id="imageFile" accept=".png,.jpg,.jpeg,.webp,.astc,image/*" hidden />
 <input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,.astc,image/*" multiple hidden />

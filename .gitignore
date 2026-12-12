@@ -1,0 +1,6 @@
+.gdshaders/
+.vert/
+.frag/
+.glsl/
+.assets/
+.dev/

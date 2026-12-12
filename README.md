@@ -1,6 +1,6 @@
 # Shader Studio
 
-Aplicación web local para aplicar shaders de `.frag` a una imagen y exportar el resultado como PNG o WebP animado. 
+Aplicación web local para aplicar shaders de `.frag` de FNF o `.gdshader` de Godot a una imagen y exportar el resultado como PNG o WebP animado. 
 
 ![Interfaz de Shader Studio](docs/capturas/01-interfaz-general.png)
 
@@ -52,7 +52,7 @@ En pantallas de menos de 1020 px las columnas se apilan. La timeline está pensa
 
 ## Flujo de trabajo
 
-1. Cargar un shader: elegir un preset o abrir un `.frag`.
+1. Cargar un shader: elegir un preset, abrir un `.frag` o abrir un `.gdshader`.
 2. Cargar una imagen, un spritesheet o un spritemap, si el shader lo necesita.
 3. Ajustar el tiempo, el tamaño del lienzo y los parámetros.
 4. Elegir el fondo y el canal alfa.
@@ -64,7 +64,7 @@ En pantallas de menos de 1020 px las columnas se apilan. La timeline está pensa
 
 **Preset.** Lista los ejemplos incluidos (`Fuego`, `Glitch`) y los presets guardados en el navegador.
 
-**Cargar `.frag…`.** Abre un archivo `.frag` o `.glsl`. El código se copia al editor y se compila.
+**Cargar shader…** Abre un archivo `.frag`, `.glsl` o `.gdshader`. El código se copia al editor y se compila. Un `.gdshader` se traduce solo al lenguaje de Flixel antes de compilar.
 
 **Editor.** Muestra el código con resaltado de sintaxis. Se puede editar y aplicar de nuevo.
 
@@ -74,7 +74,29 @@ En pantallas de menos de 1020 px las columnas se apilan. La timeline está pensa
 
 **Guardar preset.** Guarda el código del editor en el almacenamiento del navegador con el nombre indicado. Los presets no se escriben en el proyecto y se pierden si se borran los datos del sitio.
 
-**GLSL compilado.** Despliegue con el código final, después del preámbulo que agrega la aplicación.
+**GLSL compilado.** Despliegue con el código final, después del preámbulo que agrega la aplicación. En un `.gdshader` muestra la traducción que se compiló.
+
+### Shaders de Godot `.gdshader`
+
+El archivo debe usar `shader_type canvas_item;`. La aplicación traduce el shader a GLSL de Flixel:
+
+| Godot | Se convierte en |
+| --- | --- |
+| `TEXTURE`, `UV` | `bitmap`, `openfl_TextureCoordv` |
+| `COLOR` | Color del cuadro; empieza con la textura |
+| `TIME` | `iTime` |
+| `TEXTURE_PIXEL_SIZE`, `SCREEN_PIXEL_SIZE` | `1 / openfl_TextureSize` |
+| `SCREEN_UV`, `SCREEN_TEXTURE` | UV y textura de la imagen cargada |
+| `FRAGCOORD`, `MODULATE`, `VERTEX` | Coordenada, color y posición del quad |
+| `texture(...)` | `flixel_texture2D(...)` |
+
+Los `uniform` conservan su nombre y su valor inicial. `hint_range` define el mínimo, el máximo y el paso del control. `source_color` muestra un selector de color. Los `uniform` sin valor inicial arrancan en cero, como en Godot.
+
+Límites de esta traducción:
+
+- Solo `canvas_item`. Un `shader_type` `spatial`, `particles`, `light` o `sky` muestra un error claro.
+- `vertex()` y `light()` se ignoran: el lienzo es un quad fijo. Si el shader usaba `varying`, queda en cero.
+- `SCREEN_TEXTURE` es la imagen cargada, no el buffer de la pantalla.
 
 <!-- ### Vertex shader `.vert`
 
@@ -181,6 +203,7 @@ La vista muestra los mismos píxeles que se exportan, incluido el canal alfa. A 
 | Entrada | Extensiones | Notas |
 | --- | --- | --- |
 | Fragment shader | `.frag`, `.glsl` | Preámbulo de Flixel/OpenFL resuelto |
+| Shader de Godot | `.gdshader` | `canvas_item`; se traduce a GLSL de Flixel |
 | Imagen | `.png`, `.jpg`, `.jpeg`, `.webp` | Cualquier tamaño que entre en memoria |
 | Textura | `.astc` | ASTC LDR, decodificado a RGBA |
 | Spritesheet | `.xml` + imagen | Formato Sparrow de FNF |
@@ -196,6 +219,7 @@ Las imágenes `.astc` se decodifican con el mismo decodificador que usan los por
 - Los shaders que dependen del mouse de ShaderToy usan el centro del lienzo, para que el resultado sea igual al archivado.
 - La decodificación de `.astc` grandes bloquea la interfaz durante uno o dos segundos.
 - Todo se procesa en memoria. Las animaciones largas consumen RAM hasta terminar la exportación.
+- En `.gdshader` no se ejecutan `vertex()` ni `light()`. Los efectos que mueven la geometría no se ven.
 - Los presets y el tema se guardan en el navegador, no en el proyecto.
 
 ## Estructura del proyecto

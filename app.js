@@ -223,6 +223,7 @@ void mainImage()
     exporting: false,
     output: { bg: 'transparent', color: '#000000', alpha: 'luma', boost: 1 },
     compositeLocs: {},
+    gdMeta: {},            // pistas de los uniforms de un .gdshader (rango, color)
     paramInputs: new Map(),
     timeline: { px: 16, tracks: new Map(), sel: null, drag: null, scrub: false }
   };
@@ -1003,7 +1004,8 @@ void main() {
 
   /** Valor por defecto de un uniform. */
   function parseUniformDefault(type, text) {
-    const t = String(text).trim();
+    // vec3(1.0): el nombre del constructor no es un valor
+    const t = String(text).trim().replace(/\b[iu]?vec[234]\s*\(/g, '(').replace(/\bmat[234]\s*\(/g, '(');
     const nums = (t.match(/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) || []).map(Number);
     const size = type === 'vec2' ? 2 : type === 'vec3' ? 3 : type === 'vec4' ? 4 : 0;
     if (!nums.length) {
@@ -1706,11 +1708,17 @@ void main() {
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   }
 
+  /** [r, g, b] de 0 a 1 → #rrggbb. */
+  function rgbToHex(arr) {
+    const c = (v) => clamp(Math.round((Number(v) || 0) * 255), 0, 255).toString(16).padStart(2, '0');
+    return '#' + c(arr[0]) + c(arr[1]) + c(arr[2]);
+  }
+
   // resaltado GLSL
   const HL_TOKENS = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(#[^\n]*)|("(?:\\.|[^"\\])*")|(\b(?:0[xX][0-9a-fA-F]+|\d*\.?\d+(?:[eE][+-]?\d+)?)\b)|([A-Za-z_]\w*)|([{}()\[\];,.=+\-*\/%<>!&|^~?:]+)/g;
-  const HL_KEYWORDS = /^(?:if|else|for|while|do|return|break|continue|discard|struct|uniform|varying|attribute|const|in|out|inout|precision|highp|mediump|lowp|true|false|define)$/;
+  const HL_KEYWORDS = /^(?:if|else|for|while|do|return|break|continue|discard|struct|uniform|varying|attribute|const|in|out|inout|precision|highp|mediump|lowp|true|false|define|shader_type|canvas_item|fragment|vertex|light|render_mode|source_color|hint_range|hint_screen_texture|instance|flat)$/;
   const HL_TYPES = /^(?:void|bool|int|uint|float|double|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234]|mat[234]x[234]|sampler2D|samplerCube|sampler3D)$/;
-  const HL_BUILTINS = /^(?:gl_[A-Za-z_]\w*|i[A-Z][A-Za-z0-9_]*|bitmap|flixel_texture2D|openfl_[A-Za-z_]\w*|texture2D|texture|mix|clamp|smoothstep|step|length|normalize|distance|dot|cross|reflect|refract|pow|exp|exp2|log|log2|sqrt|inversesqrt|abs|sign|floor|ceil|fract|mod|min|max|sin|cos|tan|asin|acos|atan|radians|degrees|dFdx|dFdy|fwidth|noise)$/;
+  const HL_BUILTINS = /^(?:gl_[A-Za-z_]\w*|i[A-Z][A-Za-z0-9_]*|bitmap|flixel_texture2D|openfl_[A-Za-z_]\w*|texture2D|texture|mix|clamp|smoothstep|step|length|normalize|distance|dot|cross|reflect|refract|pow|exp|exp2|log|log2|sqrt|inversesqrt|abs|sign|floor|ceil|fract|mod|min|max|sin|cos|tan|asin|acos|atan|radians|degrees|dFdx|dFdy|fwidth|noise|COLOR|UV|TEXTURE|TIME|SCREEN_UV|SCREEN_TEXTURE|SCREEN_PIXEL_SIZE|TEXTURE_PIXEL_SIZE|FRAGCOORD|MODULATE|VERTEX)$/;
 
   function hlEscape(s) {
     return s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
@@ -1746,6 +1754,11 @@ void main() {
     const ta = $('fragSource');
     const out = $('fragHighlight');
     if (!ta || !out) return;
+    // La barra vertical del textarea no existe en el <pre>: se descuenta su ancho.
+    const cs = getComputedStyle(ta);
+    const bar = ta.offsetWidth - ta.clientWidth -
+      parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+    out.style.right = Math.max(0, bar) + 'px';
     out.scrollTop = ta.scrollTop;
     out.scrollLeft = ta.scrollLeft;
   }
@@ -1759,15 +1772,230 @@ void main() {
     syncFragScroll();
   }
 
-  // 6. Carga de shader
+  // 6. Shaders de Godot (.gdshader)
+  /** Índice de un carácter fuera de paréntesis. */
+  function gdTopLevel(s, ch) {
+    let depth = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') depth--;
+      else if (c === ch && depth === 0) return i;
+    }
+    return -1;
+  }
+
+  /** Cierre de un bloque `{`, sin contar comentarios. */
+  function blockEnd(src, open) {
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      const c = src[i];
+      if (c === '/' && src[i + 1] === '/') {
+        while (i < src.length && src[i] !== '\n') i++;
+        continue;
+      }
+      if (c === '/' && src[i + 1] === '*') {
+        i = src.indexOf('*/', i + 2);
+        if (i < 0) return src.length - 1;
+        i++;
+        continue;
+      }
+      if (c === '{') depth++;
+      else if (c === '}') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return src.length - 1;
+  }
+
+  /** Quita una función de etapa (vertex, light) del cuerpo. */
+  function stripGdStage(src, name) {
+    const re = new RegExp('\\bvoid\\s+' + name + '\\s*\\(\\s*\\)\\s*\\{', 'g');
+    let out = src;
+    let found = false;
+    let m;
+    while ((m = re.exec(out))) {
+      const open = out.indexOf('{', m.index);
+      const close = blockEnd(out, open);
+      out = out.slice(0, m.index) + out.slice(close + 1);
+      re.lastIndex = m.index;
+      found = true;
+    }
+    return { src: out, found: found };
+  }
+
+  /** Valor cero de un tipo de Godot. */
+  function gdZeroExpr(type) {
+    if (/^vec[234]$/.test(type)) return type + '(0.0)';
+    if (/^[iu]vec[234]$/.test(type)) return type + '(0)';
+    if (type === 'float') return '0.0';
+    if (type === 'int') return '0';
+    if (type === 'bool') return 'false';
+    return null;
+  }
+
+  /** Valor inicial de un uniform de Godot sin `=`. */
+  function gdDefaultValue(type) {
+    const v = /^vec([234])$/.exec(type);
+    if (v) return new Array(Number(v[1])).fill(0);
+    if (type === 'float') return 0;
+    if (type === 'int') return 0;
+    if (type === 'bool') return false;
+    return undefined;
+  }
+
+  /** Rango y color de un hint de Godot. */
+  function gdHintMeta(hint, type) {
+    const meta = {};
+    if (!hint) return meta;
+    const r = /hint_range\s*\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*(?:,\s*(-?[\d.]+)\s*)?\)/.exec(hint);
+    if (r) {
+      meta.min = parseFloat(r[1]);
+      meta.max = parseFloat(r[2]);
+      meta.step = r[3] ? parseFloat(r[3]) : 0.01;
+    }
+    if (/(?:^|,)\s*(?:source_color|hint_color)\s*(?:,|$)/.test(hint) && /^(?:vec[34]|float)$/.test(type)) {
+      meta.color = true;
+    }
+    return meta;
+  }
+
+  /** Una línea `uniform` de Godot sin hints. */
+  function gdUniformLine(line) {
+    const m = /^([ \t]*)(instance[ \t]+)?uniform[ \t]+([^;]+);(.*)$/.exec(line);
+    if (!m) return null;
+    let decl = m[3];
+    let def = '';
+    const eq = gdTopLevel(decl, '=');
+    if (eq >= 0) {
+      def = decl.slice(eq + 1).trim();
+      decl = decl.slice(0, eq);
+    }
+    let hint = '';
+    const colon = gdTopLevel(decl, ':');
+    if (colon >= 0) {
+      hint = decl.slice(colon + 1).trim();
+      decl = decl.slice(0, colon);
+    }
+    const dm = /^[ \t]*(?:(?:lowp|mediump|highp)[ \t]+)?(\w+)[ \t]+([A-Za-z_]\w*)[ \t]*$/.exec(decl);
+    if (!dm) return null;
+    return {
+      line: m[1] + 'uniform ' + dm[1] + ' ' + dm[2] + (def ? ' = ' + def : '') + ';' + m[4],
+      type: dm[1],
+      name: dm[2],
+      def: def,
+      meta: gdHintMeta(hint, dm[1])
+    };
+  }
+
+  /** Pone el prefijo y el sufijo de salida dentro de main(). */
+  function gdWrapMain(body, init, tail) {
+    const m = /\bvoid\s+main\s*\(\s*\)\s*\{/.exec(body);
+    if (!m) return null;
+    const open = body.indexOf('{', m.index);
+    const close = blockEnd(body, open);
+    return body.slice(0, open + 1) + '\n  ' + init +
+      body.slice(open + 1, close) + '\n  ' + tail + '\n' + body.slice(close);
+  }
+
+  /**
+   * .gdshader (Godot canvas_item) → GLSL de Flixel.
+   * Devuelve null si el texto no es un shader de Godot.
+   */
+  function translateGdShader(src) {
+    const text = String(src).replace(/\r\n?/g, '\n');
+    if (!/^\s*shader_type\s+\w+\s*;/m.test(text)) return null;
+    const kind = (/^\s*shader_type\s+(\w+)\s*;/m.exec(text) || [])[1];
+    if (kind !== 'canvas_item') {
+      throw new Error('Shader de Godot "' + kind + '": Shader Studio solo dibuja en 2D. Cambiá shader_type a canvas_item.');
+    }
+
+    const warnings = [];
+    const uniforms = {};
+    const defaults = {};
+
+    let body = text
+      .replace(/^[ \t]*shader_type[^\n]*$/gm, '')
+      .replace(/^[ \t]*render_mode[^\n]*$/gm, '')
+      .replace(/^[ \t]*group_uniforms[^\n]*$/gm, '');
+
+    // vertex() y light(): el lienzo es un quad fijo
+    const vtx = stripGdStage(body, 'vertex');
+    body = vtx.src;
+    const light = stripGdStage(body, 'light');
+    body = light.src;
+    if (vtx.found || light.found) {
+      warnings.push('vertex()/light() ignorados: el lienzo es un quad fijo.');
+    }
+
+    // uniforms: sin hints, con su valor inicial
+    body = body.split('\n').map((line) => {
+      const u = gdUniformLine(line);
+      if (!u) return line;
+      if (u.meta.color || u.meta.min !== undefined) uniforms[u.name] = u.meta;
+      const val = u.def ? parseUniformDefault(u.type, u.def) : gdDefaultValue(u.type);
+      if (val !== undefined) defaults[u.name] = val;
+      return u.line;
+    }).join('\n');
+
+    // varying: sin vertex() se quedan en cero
+    let varyings = 0;
+    body = body.replace(/^[ \t]*(?:flat[ \t]+)?varying[ \t]+(?:(?:lowp|mediump|highp)[ \t]+)?(\w+)[ \t]+([A-Za-z_]\w*)[ \t]*;[ \t]*$/gm,
+      (all, type, name) => {
+        const z = gdZeroExpr(type);
+        if (!z) return all;
+        varyings++;
+        return type + ' ' + name + ' = ' + z + ';';
+      });
+    if (varyings) warnings.push('varying en cero: vertex() no se ejecuta.');
+
+    // literales con sufijo de Godot: 10.0f
+    body = body.replace(/\b(\d+\.\d*|\.\d+|\d+)([eE][-+]?\d+)?f\b/g, '$1$2');
+
+    const hasFragment = /\bvoid\s+fragment\s*\(\s*\)/.test(body);
+    body = body.replace(/\bvoid\s+fragment\s*\(\s*\)/, 'void main()');
+
+    if (/\bSCREEN_TEXTURE\b/.test(body)) {
+      warnings.push('SCREEN_TEXTURE usa la imagen cargada.');
+    }
+
+    body = body
+      .replace(/\bSCREEN_PIXEL_SIZE\b/g, '(vec2(1.0) / openfl_TextureSize)')
+      .replace(/\bTEXTURE_PIXEL_SIZE\b/g, '(vec2(1.0) / openfl_TextureSize)')
+      .replace(/\bFRAGCOORD\b/g, '(vec4(openfl_TextureCoordv * openfl_TextureSize, 0.0, 1.0))')
+      .replace(/\bSCREEN_UV\b/g, 'openfl_TextureCoordv')
+      .replace(/\bPOINT_COORD\b/g, 'openfl_TextureCoordv')
+      .replace(/\bUV\b/g, 'openfl_TextureCoordv')
+      .replace(/\bTIME\b/g, 'iTime')
+      .replace(/\bMODULATE\b/g, 'vec4(1.0)')
+      .replace(/\bVERTEX\b/g, '(openfl_TextureCoordv * openfl_TextureSize)')
+      .replace(/\bTEXTURE\b/g, 'bitmap')
+      .replace(/\btexture\s*\(/g, 'flixel_texture2D(');
+
+    // COLOR empieza con la textura, como en Godot; se escribe al final.
+    const init = 'vec4 COLOR = flixel_texture2D(bitmap, openfl_TextureCoordv);';
+    const tail = 'gl_FragColor = COLOR;';
+    if (hasFragment) {
+      const wrapped = gdWrapMain(body, init, tail);
+      if (wrapped) body = wrapped;
+    } else {
+      body += '\nvoid main() {\n  ' + init + '\n  ' + tail + '\n}\n';
+    }
+
+    return { code: body, warnings: warnings, uniforms: uniforms, defaults: defaults };
+  }
+
+  // 7. Carga de shader
   function applyShader(src, label, options) {
     const opts = options || {};
     const status = $('shaderStatus');
     let glsl;
     try {
-      let workSrc = String(src);
+      const gd = translateGdShader(src);
+      let workSrc = gd ? gd.code : String(src);
       let floatCount = 0;
-      const defaults = {};
+      const defaults = gd ? Object.assign({}, gd.defaults) : {};
       const vertVaryings = state.vertSource ? vertVaryingList(state.vertSource) : null;
       const vertGlsl = state.vertSource ? preprocessVert(state.vertSource, state.es3) : undefined;
       glsl = preprocess(workSrc, state.es3, defaults, vertVaryings);
@@ -1793,6 +2021,7 @@ void main() {
       state.source = src;
       state.glsl = glsl;
       state.vertGlsl = vertGlsl || '';
+      state.gdMeta = gd ? gd.uniforms : {};
       state.shaderLabel = label || 'personalizado';
       state.attribs.delete(prog);
 
@@ -1821,7 +2050,7 @@ void main() {
       // sin iTime: salida estática
       state.hasTime = state.uniforms.some((u) => TIME_RE.test(u.name));
 
-      const sprite = usesBitmap(src);
+      const sprite = gd ? true : usesBitmap(src);
       $('statsSprite').textContent = sprite ? 'requerido' : 'opcional';
       $('chipSprite').className = 'chip' + (sprite ? ' warn' : ' ok');
 
@@ -1839,9 +2068,11 @@ void main() {
       status.className = 'status ok';
       const ignoredIncludes = (String(src).match(/^[ \t]*#(?:include|import)\b/gm) || []).length;
       status.textContent = 'Shader compilado.' +
+        (gd ? ' Godot: canvas_item.' : '') +
         (floatCount ? ' Conversiones int → float: ' + floatCount + '.' : '') +
         (ignoredIncludes ? ' #include/#import ignorados: ' + ignoredIncludes + '.' : '') +
-        (state.vertSource ? ' Vertex shader: ' + state.vertName + '.' : '');
+        (state.vertSource ? ' Vertex shader: ' + state.vertName + '.' : '') +
+        (gd && gd.warnings.length ? ' ' + gd.warnings.join(' ') : '');
       return true;
     } catch (err) {
       status.className = 'status err';
@@ -1853,7 +2084,7 @@ void main() {
     }
   }
 
-  // 7. Parámetros
+  // 8. Parámetros
   const SKIP_PARAMS = /^(openfl_|bitmap$|iChannel\d$|iTime$|iFrame$|iResolution$|uFlipUv$|uTime$|iTimeDelta$|iMouse$|_camSize$|uCameraBounds$|uFrameBounds$|uScreenResolution$|screenX$|screenY$|alpha$|colorMultiplier$|colorOffset$|hasColorTransform$|hasColorOffset$|hasTransform$)/i;
 
   function numberInput(value, step) {
@@ -1926,6 +2157,25 @@ void main() {
         meta.inputs.push(cb);
         lab.appendChild(cb);
         wrap.appendChild(lab);
+      } else if (isVecType(u.type) && state.gdMeta[u.name] && state.gdMeta[u.name].color &&
+          (u.type === gl.FLOAT_VEC3 || u.type === gl.FLOAT_VEC4)) {
+        // source_color de Godot: selector de color
+        const inp = document.createElement('input');
+        inp.type = 'color';
+        inp.className = 'color';
+        inp.value = rgbToHex(state.values[u.name]);
+        inp.title = u.name;
+        inp.addEventListener('input', () => {
+          const rgb = hexToRgb(inp.value);
+          const v = state.values[u.name];
+          v[0] = rgb[0];
+          v[1] = rgb[1];
+          v[2] = rgb[2];
+          tlTouch(u.name);
+          requestRender();
+        });
+        meta.inputs.push(inp);
+        wrap.appendChild(inp);
       } else if (isVecType(u.type)) {
         const count = u.type === gl.FLOAT_VEC2 ? 2 : u.type === gl.FLOAT_VEC3 ? 3 : 4;
         const box = document.createElement('div');
@@ -1947,8 +2197,12 @@ void main() {
         wrap.appendChild(box);
       } else {
         const isInt = u.type === gl.INT;
-        const inp = numberInput(state.values[u.name], isInt ? 1 : 0.01);
+        const gm = state.gdMeta[u.name] || {};
+        const inp = numberInput(state.values[u.name], isInt ? 1 : (gm.step || 0.01));
         inp.classList.add('single');
+        if (gm.min !== undefined) inp.min = String(gm.min);
+        if (gm.max !== undefined) inp.max = String(gm.max);
+        if (gm.step !== undefined) inp.step = String(gm.step);
         inp.addEventListener('input', () => {
           const v = parseFloat(inp.value);
           if (Number.isFinite(v)) {
@@ -1974,7 +2228,7 @@ void main() {
     }
   }
 
-  // 8. UI
+  // 9. UI
   function syncOutputUI() {
     $('bgMode').value = state.output.bg;
     $('bgColor').value = state.output.color;
@@ -2652,7 +2906,7 @@ void main() {
       $('fragSource').value = text;
       $('shaderPreset').value = 'custom';
       syncPresetButtons();
-      $('presetName').value = String(file.name).replace(/\.(frag|glsl)$/i, '');
+      $('presetName').value = String(file.name).replace(/\.(frag|glsl|gdshader)$/i, '');
       $('statsShader').textContent = file.name;
       applyShader(text, file.name);
     };
@@ -2797,7 +3051,7 @@ void main() {
       presetHint('No hay código para guardar.');
       return;
     }
-    const suggested = String(state.shaderLabel || 'preset').replace(/\.(frag|glsl)$/i, '');
+    const suggested = String(state.shaderLabel || 'preset').replace(/\.(frag|glsl|gdshader)$/i, '');
     const name = ($('presetName').value.trim() || suggested).slice(0, 60);
     if (!name) {
       presetHint('Falta el nombre del preset.');
@@ -2860,7 +3114,7 @@ void main() {
     requestRender();
   }
 
-  // 9. Exportar
+  // 10. Exportar
   function download(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -3850,7 +4104,7 @@ void main() {
     applyView();
   }
 
-  // 10. Bucle de animación
+  // 11. Bucle de animación
   function tick(now) {
     const dt = state.lastTs ? Math.min(0.12, (now - state.lastTs) / 1000) : 0;
     state.lastTs = now;
@@ -3885,7 +4139,7 @@ void main() {
     requestAnimationFrame(tick);
   }
 
-  // 11. Eventos
+  // 12. Eventos
   function wireEvents() {
     const canvasEl = $('view');
 
@@ -4104,7 +4358,7 @@ void main() {
     setPlaying(!state.playing);
   }
 
-  // 12. Arranque
+  // 13. Arranque
 
   /* Aviso al cerrar: nada se guarda solo. */
   const UNLOAD_IGNORE = /^(presetName|tlZoom|time|speed|sheetFrame|fragFile|vertFile|imageFile|sheetFile|spritemapFile)$/;
@@ -4156,6 +4410,7 @@ void main() {
     loadVertFile: loadVertFile, clearVert: clearVert, preprocessVert: preprocessVert, vertVaryingList: vertVaryingList,
     timeline: { setKey: tlSetKey, sample: tlSample, sync: syncTimeline, draw: drawTimeline },
     preprocess: preprocess, fixIntFloatMix: fixIntFloatMix, collectTypes: collectTypes, tokenize: tokenize,
+    translateGdShader: translateGdShader, gdUniformLine: gdUniformLine,
     highlightGlsl: highlightGlsl,
     scopeTypes: scopeTypes, collectSignatures: collectSignatures,
     presets: { list: savedPresets, refresh: refreshPresetSelect },
