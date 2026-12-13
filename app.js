@@ -4828,7 +4828,33 @@ void main() {
     refreshPresetSelect('fire');
     loadPreset('fire');
     syncTimeline();
+    loadBuildInfo();
     requestAnimationFrame(tick);
+  }
+
+  /* Commit y fecha de la página publicada (GitHub). */
+  const REPO_COMMITS = 'https://api.github.com/repos/EdwinrccDEV/Shader-studio/commits/main';
+
+  async function loadBuildInfo() {
+    const chip = $('chipBuild');
+    if (!chip) return;
+    try {
+      const res = await fetch(REPO_COMMITS, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!res.ok) return;
+      const data = await res.json();
+      const sha = String(data.sha || '');
+      const info = data.commit && (data.commit.committer || data.commit.author);
+      const when = info && info.date ? new Date(info.date) : null;
+      if (sha.length < 7 || !when || isNaN(when.getTime())) return;
+      $('statsBuild').textContent = sha.slice(0, 7);
+      $('statsBuildDate').textContent = when.toLocaleDateString('es', {
+        day: 'numeric', month: 'short', year: 'numeric'
+      });
+      chip.title = 'Commit ' + sha + ' · ' + when.toLocaleString('es');
+      chip.hidden = false;
+    } catch (err) {
+      // sin red o API bloqueada: el chip no se muestra
+    }
   }
 
   // para pruebas automáticas

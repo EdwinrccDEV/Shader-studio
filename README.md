@@ -45,7 +45,9 @@ La aplicación funciona con `file://`. No requiere conexión a internet después
 
 La ventana se divide en dos columnas.
 
-- **Columna izquierda:** vista del lienzo, indicadores de estado (tamaño, tiempo, sprite, shader, FPS) y timeline.
+- **Columna izquierda:** vista del lienzo, indicadores de estado (tamaño, tiempo, sprite, shader, FPS, commit de la página) y timeline.
+
+El último indicador muestra el commit y la fecha de la última actualización de la página. Los datos vienen de la API de GitHub del repositorio. Si no hay red, el indicador no aparece. El número es el último commit de `main`, que es lo que publica Vercel.
 - **Columna derecha:** seis paneles numerados que siguen el orden de uso, de la carga del shader a la exportación.
 
 En pantallas de menos de 1020 px las columnas se apilan. La timeline está pensada para pantallas anchas.
