@@ -322,14 +322,30 @@
 
 <input type="file" id="fragFile" accept=".frag,.glsl,.gdshader,.txt,text/plain" hidden />
 <input type="file" id="vertFile" accept=".vert,.glsl,.txt,text/plain" hidden />
-<input type="file" id="imageFile" accept=".png,.jpg,.jpeg,.webp,.gif,.astc,image/*" hidden />
-<input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,.gif,.astc,image/*" multiple hidden />
-<input type="file" id="spritemapFile" accept=".json,application/json,.png,.jpg,.jpeg,.webp,.gif,.astc,image/*" multiple hidden />
+<!-- iOS no reconoce la extensión .astc: la descarta y deja el resto de la lista, así que el archivo
+     aparece en gris. application/octet-stream se traduce a "cualquier archivo" en iOS y lo habilita. -->
+<input type="file" id="imageFile" accept=".png,.jpg,.jpeg,.webp,.gif,.astc,image/*,application/octet-stream" hidden />
+<input type="file" id="sheetFile" accept=".xml,text/xml,.png,.jpg,.jpeg,.webp,.gif,.astc,image/*,application/octet-stream" multiple hidden />
+<input type="file" id="spritemapFile" accept=".json,application/json,.png,.jpg,.jpeg,.webp,.gif,.astc,image/*,application/octet-stream" multiple hidden />
 
 <script src="lib/astc-wasm-binary.js" defer></script>
 <script src="lib/astc-wasm.js" defer></script>
 <script src="lib/astc.js" defer></script>
 <script src="spritemap.js" defer></script>
-<script src="app.js" defer></script>
+<script src="js/core.js" defer></script>
+<script src="js/presets.js" defer></script>
+<script src="js/shaders.js" defer></script>
+<script src="js/fragParser.js" defer></script>
+<script src="js/gl.js" defer></script>
+<script src="js/highlight.js" defer></script>
+<script src="js/godotParser.js" defer></script>
+<script src="js/shaderApply.js" defer></script>
+<script src="js/images.js" defer></script>
+<script src="js/sheet.js" defer></script>
+<script src="js/presetsStore.js" defer></script>
+<script src="js/exportManager.js" defer></script>
+<script src="js/timelineManager.js" defer></script>
+<script src="js/view.js" defer></script>
+<script src="js/main.js" defer></script>
 </body>
 </html>

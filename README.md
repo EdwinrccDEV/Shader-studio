@@ -227,6 +227,8 @@ El `.frag` se compila después de resolver lo que el motor inyecta en FNF: `#pra
 
 Las imágenes `.astc` se decodifican con el mismo decodificador que usan los ports de FNF. La nitidez depende del archivo: los bloques de 10×10 guardan menos detalle que un PNG.
 
+En iPhone y iPad el selector de archivos del sistema no conoce la extensión `.astc` y la descarta. Por eso los campos de archivo incluyen `application/octet-stream` en `accept` (ver `index.html`): sin eso, el `.astc` aparece en gris y no se puede elegir.
+
 ## Límites conocidos
 
 - El estudio no lee `#include` ni `#import`: esas líneas se ignoran y el estado lo indica.
@@ -242,7 +244,22 @@ Las imágenes `.astc` se decodifican con el mismo decodificador que usan los por
 ShaderStudio/
 ├── index.html               Interfaz
 ├── styles.css               Estilos
-├── app.js                   Motor de shaders, vista, timeline y exportación
+├── js/
+│   ├── core.js              Estado, helpers, reloj y lienzo
+│   ├── presets.js           Shaders de ejemplo
+│   ├── shaders.js           Vertex de OpenFL y carga de .frag/.vert
+│   ├── fragParser.js        .frag a GLSL ES
+│   ├── gl.js                WebGL: programa, texturas y render
+│   ├── highlight.js         Resaltado del código
+│   ├── godotParser.js       .gdshader de Godot
+│   ├── shaderApply.js       Aplicar shader y parámetros
+│   ├── images.js            Imágenes, WebP/GIF animados, división
+│   ├── sheet.js             Spritesheet XML y spritemap JSON
+│   ├── presetsStore.js      Presets guardados
+│   ├── exportManager.js     PNG, WebP animado y ZIP
+│   ├── timelineManager.js   Timeline y keys
+│   ├── view.js              Zoom, tema y ciclo de dibujo
+│   └── main.js              Eventos, arranque y API pública
 ├── spritemap.js             Atlas de Adobe Animate
 ├── font.ttf                 Tipografía
 ├── windowIcon.png           Icono
