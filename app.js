@@ -211,6 +211,8 @@ void mainImage()
     key: { on: false, color: '#000000' },   // quitar el fondo de la imagen por color
     sheet: null,           // spritesheet activo: { image, frames, anims, anim, frame, fps, ... }
     sheetPending: null,    // XML leído esperando su PNG
+    splitSource: null,     // imagen estática que se puede dividir en cuadros
+    split: null,           // { count } cuando la hoja salió de dividir la imagen
     frameCanvas: null,     // recorte del cuadro actual (lo único que ven el shader y el lienzo)
     W: 512,
     H: 512,
@@ -2284,11 +2286,12 @@ void main() {
     const ms = Math.round(1000 / fps);
     const anim = sheetAnimInfo();
 
-    // ZIP solo con spritesheet
+    // ZIP solo con spritesheet o spritemap
+    const canZip = !!(anim && anim.zip);
     const zipRow = $('zipRow');
     if (zipRow) {
-      zipRow.hidden = !anim;
-      $('exportZip').disabled = !anim || state.exporting;
+      zipRow.hidden = !canZip;
+      $('exportZip').disabled = !canZip || state.exporting;
     }
 
     // el tiempo de la vista vive en lo exportado
@@ -2436,6 +2439,10 @@ void main() {
     const ih = size[1];
     state.image = img;
     clearSheet();
+    state.splitSource = { image: img, name: name, bytes: bytes || 0 };
+    state.split = null;
+    $('splitCount').value = String(guessSplitCount(iw, ih));
+    syncSplitUI();
     $('imageInfo').textContent = name + ' — ' + iw + '×' + ih +
       (bytes ? ' · ' + (bytes / 1024).toFixed(0) + ' KB' : '');
     // el lienzo toma el tamaño de la imagen
@@ -2466,13 +2473,18 @@ void main() {
     });
   }
 
-  function loadImageFile(file) {
+  async function loadImageFile(file) {
     if (!file) return;
     if (window.ASTC && window.ASTC.isAstcFile(file)) {
       loadAstcImage(file);
       return;
     }
     if (!/^image\//.test(file.type || '')) return;
+    // WebP animado: cada cuadro, no solo el primero
+    if (!state.sheetPending && isWebpFile(file)) {
+      $('imageInfo').textContent = 'Leyendo ' + file.name + '…';
+      if (await loadAnimatedWebp(file)) return;
+    }
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -2484,6 +2496,173 @@ void main() {
       URL.revokeObjectURL(url);
     };
     img.src = url;
+  }
+
+  /* WebP animado: un canvas por cuadro. */
+
+  function isWebpFile(file) {
+    return !!file && (/^image\/webp$/i.test(file.type || '') || /\.webp$/i.test(file.name || ''));
+  }
+
+  /** WebP animado → canvas por cuadro. null si es estático o no hay decodificador. */
+  async function decodeAnimatedWebp(file) {
+    if (typeof window.ImageDecoder !== 'function' || !isWebpFile(file)) return null;
+    let decoder = null;
+    try {
+      const data = await file.arrayBuffer();
+      decoder = new ImageDecoder({ data: data, type: 'image/webp' });
+      await decoder.tracks.ready;
+      const track = decoder.tracks.selectedTrack;
+      const count = track ? track.frameCount : 0;
+      if (!(count > 1)) return null;
+      const frames = [];
+      const delays = [];
+      for (let i = 0; i < count; i++) {
+        const result = await decoder.decode({ frameIndex: i });
+        const frame = result.image;
+        const c = document.createElement('canvas');
+        c.width = frame.displayWidth || frame.codedWidth;
+        c.height = frame.displayHeight || frame.codedHeight;
+        c.getContext('2d').drawImage(frame, 0, 0);
+        delays.push(frame.duration ? frame.duration / 1000 : 0);
+        if (typeof frame.close === 'function') frame.close();
+        frames.push(c);
+      }
+      return { frames: frames, delays: delays };
+    } catch (err) {
+      return null;
+    } finally {
+      if (decoder) {
+        try { decoder.close(); } catch (err) { /* ya cerrado */ }
+      }
+    }
+  }
+
+  /** Frames completos → rejilla con una sola animación. */
+  function framesToSheet(frames, name) {
+    const n = frames.length;
+    const size = imageSize(frames[0]);
+    const fw = size[0];
+    const fh = size[1];
+    const cols = Math.min(n, Math.ceil(Math.sqrt(n)));
+    const rows = Math.ceil(n / cols);
+    const atlas = document.createElement('canvas');
+    atlas.width = cols * fw;
+    atlas.height = rows * fh;
+    const ctx = atlas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    const parsed = { frames: [], anims: [{ name: name, frames: [] }] };
+    for (let i = 0; i < n; i++) {
+      ctx.drawImage(frames[i], (i % cols) * fw, Math.floor(i / cols) * fh);
+      parsed.frames.push({
+        name: name + '_' + (i + 1),
+        x: (i % cols) * fw,
+        y: Math.floor(i / cols) * fh,
+        w: fw, h: fh, ox: 0, oy: 0, fw: fw, fh: fh
+      });
+      parsed.anims[0].frames.push({ frame: i, n: i, at: i });
+    }
+    return { atlas: atlas, parsed: parsed };
+  }
+
+  /** WebP animado → animación de la app. false si el WebP es estático. */
+  async function loadAnimatedWebp(file) {
+    const anim = await decodeAnimatedWebp(file);
+    if (!anim) return false;
+    const name = String(file.name || 'animación').replace(/\.[a-z0-9]+$/i, '') || 'animación';
+    const made = framesToSheet(anim.frames, name);
+    if (made.atlas.width > 8192 || made.atlas.height > 8192) {
+      $('imageInfo').textContent = 'El WebP animado es demasiado grande para abrirlo cuadro por cuadro (' +
+        made.atlas.width + '×' + made.atlas.height + '). Se muestra el primer cuadro.';
+      return false;
+    }
+    let fps = expFps();
+    const delays = anim.delays.filter((d) => d > 0).sort((a, b) => a - b);
+    if (delays.length) fps = clamp(Math.round(1000 / delays[Math.floor(delays.length / 2)]), 1, 60);
+    $('expFps').value = String(fps);
+    state.splitSource = null;
+    state.split = null;
+    applySheet(made.parsed, made.atlas, name, '', 'webp');
+    return true;
+  }
+
+  /* Dividir una tira en cuadros. */
+
+  /** Divisiones sugeridas (cuadros cuadrados). */
+  function guessSplitCount(iw, ih) {
+    if (!(iw > 0) || !(ih > 0)) return 4;
+    const big = Math.max(iw, ih);
+    const small = Math.min(iw, ih);
+    const n = Math.round(big / small);
+    if (n >= 2 && n <= 240 && big % n === 0) return n;
+    return 4;
+  }
+
+  /** Muestra la opción de dividir cuando hay una imagen estática. */
+  function syncSplitUI() {
+    const panel = $('splitPanel');
+    if (!panel) return;
+    const src = state.splitSource;
+    panel.hidden = !src;
+    const undo = $('splitUndo');
+    if (undo) undo.hidden = !state.split;
+    if (!src) return;
+    const size = imageSize(src.image);
+    const iw = size[0];
+    const ih = size[1];
+    const n = clamp(Math.round(Number($('splitCount').value) || 2), 2, 240);
+    let cols = n;
+    let rows = 1;
+    if (iw % n !== 0 && ih % n === 0) { cols = 1; rows = n; }
+    const fw = Math.floor(iw / cols);
+    const fh = Math.floor(ih / rows);
+    $('splitInfo').textContent = fw > 0 && fh > 0 ? n + ' cuadros de ' + fw + '×' + fh : 'no entra';
+  }
+
+  /** Corta la imagen cargada en N cuadros iguales. */
+  function splitImage(count) {
+    const src = state.splitSource;
+    if (!src) {
+      $('imageInfo').textContent = 'Cargá una imagen estática para dividirla.';
+      return;
+    }
+    const size = imageSize(src.image);
+    const iw = size[0];
+    const ih = size[1];
+    const n = clamp(Math.round(Number(count) || 0), 2, 240);
+    let cols = n;
+    let rows = 1;
+    if (iw % n !== 0 && ih % n === 0) { cols = 1; rows = n; }
+    const fw = Math.floor(iw / cols);
+    const fh = Math.floor(ih / rows);
+    if (fw < 2 || fh < 2) {
+      $('imageInfo').textContent = 'No se puede dividir ' + iw + '×' + ih + ' en ' + n + ' cuadros.';
+      return;
+    }
+    const name = String(src.name || 'animación').replace(/\.[a-z0-9]+$/i, '') || 'animación';
+    const frames = [];
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      frames.push({
+        name: name + '_' + (i + 1),
+        x: (i % cols) * fw,
+        y: Math.floor(i / cols) * fh,
+        w: fw, h: fh, ox: 0, oy: 0, fw: fw, fh: fh
+      });
+      list.push({ frame: i, n: i, at: i });
+    }
+    applySheet({ frames: frames, anims: [{ name: name, frames: list }] }, src.image, name, '', 'split');
+    state.splitSource = src;
+    state.split = { count: n };
+    syncSplitUI();
+  }
+
+  /** Vuelve a la imagen completa. */
+  function unsplitImage() {
+    const src = state.splitSource;
+    if (!src) return;
+    clearSheet();
+    useLoadedImage(src.image, src.name, src.bytes);
   }
 
   /* Sparrow: XML + PNG, cuadro por cuadro. */
@@ -2561,7 +2740,7 @@ void main() {
     const anim = s.anims[s.anim];
     const total = anim.frames.length;
     const fps = expFps();
-    return { name: anim.name, total: total, fps: fps, dur: total / fps };
+    return { name: anim.name, total: total, fps: fps, dur: total / fps, zip: !!s.zip };
   }
 
   /** Cuadro de la hoja en el cuadro i. */
@@ -2580,10 +2759,12 @@ void main() {
     if (state.sheet && state.sheet.atlas && state.sheet.atlas.dispose) state.sheet.atlas.dispose();
     state.sheet = null;
     state.sheetPending = null;
+    state.split = null;
     const panel = $('sheetPanel');
     if (panel) panel.hidden = true;
     updateExportInfo();
     syncAnimationUI();
+    syncSplitUI();
   }
 
   /** Recorta el cuadro actual. */
@@ -2633,6 +2814,13 @@ void main() {
     }
     sel.value = String(s.anim);
 
+    // una sola animación (WebP animado o imagen dividida): sin selector
+    const single = s.anims.length < 2;
+    const animField = sel.closest('.field');
+    if (animField) animField.hidden = single;
+    const moreHint = $('sheetMoreHint');
+    if (moreHint) moreHint.hidden = single;
+
     const total = s.anims[s.anim].frames.length;
     const range = $('sheetFrame');
     range.max = String(Math.max(0, total - 1));
@@ -2642,7 +2830,7 @@ void main() {
     $('sheetPlay').textContent = state.playing ? 'Pausar' : 'Reproducir';
   }
 
-  function applySheet(parsed, img, xmlName, pngName) {
+  function applySheet(parsed, img, xmlName, pngName, kind) {
     // libera el spritemap anterior
     if (state.sheet && state.sheet.atlas && state.sheet.atlas.dispose) state.sheet.atlas.dispose();
     state.sheetPending = null;
@@ -2651,7 +2839,8 @@ void main() {
       name: xmlName || 'spritesheet',
       frames: parsed.frames,
       anims: parsed.anims,
-      animsKey: parsed.anims.map((a) => a.name).join('\n'),
+      animsKey: parsed.anims.map((a) => a.name + ':' + a.frames.length).join('\n'),
+      zip: kind !== 'split' && kind !== 'webp',
       anim: 0,
       frame: 0,
       cellW: 1,
@@ -2673,9 +2862,20 @@ void main() {
     syncAnimationUI();
 
     const size = imageSize(img);
-    $('imageInfo').textContent = (xmlName || 'spritesheet') + ' — hoja ' + size[0] + '×' + size[1] +
-      (pngName ? ' (' + pngName + ')' : '') + ' · ' + parsed.frames.length + ' cuadros · ' +
-      parsed.anims.length + ' animaciones';
+    if (kind === 'webp') {
+      $('imageInfo').textContent = (xmlName || 'animación') + ' — WebP animado · ' +
+        parsed.frames.length + ' cuadros de ' + parsed.frames[0].w + '×' + parsed.frames[0].h;
+    } else if (kind === 'split') {
+      $('imageInfo').textContent = (xmlName || 'imagen') + ' — ' + size[0] + '×' + size[1] +
+        ' · ' + parsed.frames.length + ' cuadros de ' + parsed.frames[0].w + '×' + parsed.frames[0].h;
+    } else {
+      $('imageInfo').textContent = (xmlName || 'spritesheet') + ' — hoja ' + size[0] + '×' + size[1] +
+        (pngName ? ' (' + pngName + ')' : '') + ' · ' + parsed.frames.length + ' cuadros · ' +
+        parsed.anims.length + ' animaciones';
+    }
+    state.splitSource = null;
+    state.split = null;
+    syncSplitUI();
     checkShaderAlpha();
     requestRender();
   }
@@ -2838,7 +3038,8 @@ void main() {
       name: name || 'spritemap',
       frames: [],
       anims: anims,
-      animsKey: anims.map((a) => a.name).join('\n'),
+      animsKey: anims.map((a) => a.name + ':' + a.frames.length).join('\n'),
+      zip: true,
       anim: 0,
       frame: 0,
       cellW: anims[0].cellW,
@@ -2846,6 +3047,9 @@ void main() {
     };
     const prev = state.sheet;
     state.sheet = sheet;
+    state.splitSource = null;
+    state.split = null;
+    syncSplitUI();
     if (prev && prev.atlas && prev.atlas !== atlas && prev.atlas.dispose) prev.atlas.dispose();
 
     applySheetFrame();
@@ -4216,8 +4420,16 @@ void main() {
       togglePlay();
     });
 
+    $('splitCount').addEventListener('input', syncSplitUI);
+    $('splitApply').addEventListener('click', () => {
+      splitImage(Number($('splitCount').value));
+    });
+    $('splitUndo').addEventListener('click', unsplitImage);
+
     $('clearImage').addEventListener('click', () => {
       state.image = null;
+      state.splitSource = null;
+      state.split = null;
       clearSheet();
       $('imageInfo').textContent = 'Sin imagen cargada.';
       refreshImageTexture();
@@ -4417,6 +4629,10 @@ void main() {
     sheet: {
       parse: parseSheetXml, apply: applySheet, setAnim: setSheetAnim, setFrame: setSheetFrame,
       tick: sheetTick, frameAt: sheetFrameAt, info: sheetAnimInfo
+    },
+    image: {
+      load: loadImageFile, split: splitImage, unsplit: unsplitImage,
+      syncSplit: syncSplitUI, syncSheet: syncSheetUI
     },
     loadWebP: loadWebP,
     spritemap: { load: loadSpritemapFiles, apply: applyAtlas, anims: atlasAnims }

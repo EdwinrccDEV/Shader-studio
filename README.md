@@ -108,6 +108,16 @@ Los shaders de escenario de OpenFL usan un `.vert` propio (`openfl_Position`, `o
 
 **Cargar imagen…** Acepta `PNG`, `JPG`, `WebP` y `ASTC`. Al cargar una imagen, el lienzo toma su tamaño.
 
+Un **WebP animado** se abre con todos sus cuadros. La animación se reproduce en la timeline y se puede exportar como WebP animado o como PNG del cuadro actual. Los FPS salen de la duración de los cuadros del archivo.
+
+**¿Dividir la animación?** Aparece al cargar una imagen estática sin XML ni JSON. Corta una tira de spritesheet en partes iguales:
+
+- **Cuadros.** Cantidad de divisiones, de 2 a 240. El texto al lado muestra el tamaño de cada cuadro.
+- **Dividir en cuadros.** Corta la imagen. Si el ancho no es divisible, prueba cortar en columna.
+- **Volver a la imagen completa.** Deshace la división.
+
+Después de dividir, el panel muestra la animación cuadro por cuadro. Se exporta con **WebP animado** o con **PNG**.
+
 **Quitar.** Elimina la imagen. El lienzo queda transparente.
 
 **Cargar spritesheet (XML + PNG)…** Carga el XML junto con su imagen. Se pueden elegir los dos archivos a la vez o por separado.
@@ -168,7 +178,7 @@ Si el shader no escribe alfa o devuelve alfa 1 en todo el cuadro, el panel muest
 - **FPS.** De 1 a 60.
 - **Cuadros.** Cantidad de cuadros del WebP, de 1 a 6000.
 - **Exportar WebP animado.** Genera el archivo cuadro por cuadro, con calidad fija de 90.
-- **Exportar todas las animaciones (ZIP).** Aparece con un spritesheet cargado. Genera un WebP animado por animación de la hoja y los empaqueta en un ZIP.
+- **Exportar todas las animaciones (ZIP).** Aparece solo con un spritesheet (XML) o un spritemap (JSON) cargado. Genera un WebP animado por animación de la hoja y los empaqueta en un ZIP.
 
 El resumen indica cuadros, duración, FPS, milisegundos por cuadro y tamaño de salida. Con un shader estático (sin `iTime`) la exportación animada se desactiva.
 

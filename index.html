@@ -145,6 +145,22 @@
           <button type="button" class="ghost small" id="clearImage">Quitar</button>
         </div>
         <div class="hint" id="imageInfo">Sin imagen cargada.</div>
+        <div class="split-panel" id="splitPanel" hidden>
+          <div class="field">
+            <label for="splitCount">¿Dividir la animación? <span class="val" id="splitInfo">—</span></label>
+            <div class="row" style="gap:8px;">
+              <input type="number" id="splitCount" min="2" max="240" step="1" value="4" />
+              <button type="button" class="ghost small" id="splitApply">Dividir en cuadros</button>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" class="ghost small" id="splitUndo" hidden>Volver a la imagen completa</button>
+          </div>
+          <div class="hint">
+            Para spritesheets en tira: la imagen se corta en partes iguales, en fila o en columna.
+            Después exportá <strong>WebP animado</strong> o <strong>PNG</strong>.
+          </div>
+        </div>
         <div class="row">
           <button type="button" class="ghost small" id="openSheet" title="XML Sparrow (el de FNF) + el PNG o .astc del spritesheet">Cargar spritesheet (XML + PNG)…</button>
         </div>
@@ -166,7 +182,7 @@
           <div class="row">
             <button type="button" class="ghost small" id="sheetPlay">Pausar</button>
           </div>
-          <div class="hint warn">⚠ El WebP exporta <b>solo la animación elegida</b>, no la hoja ni las demás.</div>
+          <div class="hint warn" id="sheetMoreHint">⚠ El WebP exporta <b>solo la animación elegida</b>, no la hoja ni las demás.</div>
         </div>
         <div class="hint">
           Los shaders que leen <code>bitmap</code> (como <em>Glitch</em>) requieren imagen.
