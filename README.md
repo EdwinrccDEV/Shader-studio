@@ -110,6 +110,8 @@ Los shaders de escenario de OpenFL usan un `.vert` propio (`openfl_Position`, `o
 
 Un **WebP animado** o un **GIF animado** se abre con todos sus cuadros. La animación se reproduce en la timeline y se puede exportar como WebP animado o como PNG del cuadro actual. Los FPS salen de la duración de los cuadros del archivo.
 
+El GIF se lee con un decodificador propio, así que funciona en cualquier navegador. El WebP animado usa el decodificador del navegador: Chrome 94+, Edge, Firefox 133+ o Safari 27.3+. Si el navegador no lo tiene, se muestra el primer cuadro y el panel avisa.
+
 **¿Dividir la animación?** Aparece al cargar una imagen estática sin XML ni JSON. Corta una tira de spritesheet en partes iguales:
 
 - **Cuadros.** Cantidad de divisiones, de 2 a 240. El texto al lado muestra el tamaño de cada cuadro.
