@@ -106,9 +106,9 @@ Los shaders de escenario de OpenFL usan un `.vert` propio (`openfl_Position`, `o
 
 ![Panel 2: imagen y sprite](docs/capturas/03-panel-imagen.png)
 
-**Cargar imagen…** Acepta `PNG`, `JPG`, `WebP` y `ASTC`. Al cargar una imagen, el lienzo toma su tamaño.
+**Cargar imagen…** Acepta `PNG`, `JPG`, `WebP`, `GIF` y `ASTC`. Al cargar una imagen, el lienzo toma su tamaño.
 
-Un **WebP animado** se abre con todos sus cuadros. La animación se reproduce en la timeline y se puede exportar como WebP animado o como PNG del cuadro actual. Los FPS salen de la duración de los cuadros del archivo.
+Un **WebP animado** o un **GIF animado** se abre con todos sus cuadros. La animación se reproduce en la timeline y se puede exportar como WebP animado o como PNG del cuadro actual. Los FPS salen de la duración de los cuadros del archivo.
 
 **¿Dividir la animación?** Aparece al cargar una imagen estática sin XML ni JSON. Corta una tira de spritesheet en partes iguales:
 
@@ -214,7 +214,7 @@ La vista muestra los mismos píxeles que se exportan, incluido el canal alfa. A 
 | --- | --- | --- |
 | Fragment shader | `.frag`, `.glsl` | Preámbulo de Flixel/OpenFL resuelto |
 | Shader de Godot | `.gdshader` | `canvas_item`; se traduce a GLSL de Flixel |
-| Imagen | `.png`, `.jpg`, `.jpeg`, `.webp` | Cualquier tamaño que entre en memoria |
+| Imagen | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` | Cualquier tamaño que entre en memoria |
 | Textura | `.astc` | ASTC LDR, decodificado a RGBA |
 | Spritesheet | `.xml` + imagen | Formato Sparrow de FNF |
 | Spritemap | `Animation.json` + `spritemapN.json` + imagen | Adobe Animate, Codename Engine, Psych con flxanimate |

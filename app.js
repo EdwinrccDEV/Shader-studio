@@ -2480,10 +2480,10 @@ void main() {
       return;
     }
     if (!/^image\//.test(file.type || '')) return;
-    // WebP animado: cada cuadro, no solo el primero
-    if (!state.sheetPending && isWebpFile(file)) {
+    // WebP o GIF animado: cada cuadro, no solo el primero
+    if (!state.sheetPending && isAnimatedFile(file)) {
       $('imageInfo').textContent = 'Leyendo ' + file.name + '…';
-      if (await loadAnimatedWebp(file)) return;
+      if (await loadAnimatedImage(file)) return;
     }
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -2498,19 +2498,28 @@ void main() {
     img.src = url;
   }
 
-  /* WebP animado: un canvas por cuadro. */
+  /* WebP o GIF animado: un canvas por cuadro. */
 
-  function isWebpFile(file) {
-    return !!file && (/^image\/webp$/i.test(file.type || '') || /\.webp$/i.test(file.name || ''));
+  function animatedMime(file) {
+    const name = String((file && file.name) || '');
+    const type = String((file && file.type) || '');
+    if (/^image\/gif$/i.test(type) || /\.gif$/i.test(name)) return 'image/gif';
+    if (/^image\/webp$/i.test(type) || /\.webp$/i.test(name)) return 'image/webp';
+    return '';
   }
 
-  /** WebP animado → canvas por cuadro. null si es estático o no hay decodificador. */
-  async function decodeAnimatedWebp(file) {
-    if (typeof window.ImageDecoder !== 'function' || !isWebpFile(file)) return null;
+  function isAnimatedFile(file) {
+    return !!animatedMime(file);
+  }
+
+  /** WebP o GIF animado → canvas por cuadro. null si es estático o no hay decodificador. */
+  async function decodeAnimatedImage(file) {
+    const mime = animatedMime(file);
+    if (typeof window.ImageDecoder !== 'function' || !mime) return null;
     let decoder = null;
     try {
       const data = await file.arrayBuffer();
-      decoder = new ImageDecoder({ data: data, type: 'image/webp' });
+      decoder = new ImageDecoder({ data: data, type: mime });
       await decoder.tracks.ready;
       const track = decoder.tracks.selectedTrack;
       const count = track ? track.frameCount : 0;
@@ -2565,14 +2574,15 @@ void main() {
     return { atlas: atlas, parsed: parsed };
   }
 
-  /** WebP animado → animación de la app. false si el WebP es estático. */
-  async function loadAnimatedWebp(file) {
-    const anim = await decodeAnimatedWebp(file);
+  /** WebP o GIF animado → animación de la app. false si el archivo es estático. */
+  async function loadAnimatedImage(file) {
+    const kind = animatedMime(file) === 'image/gif' ? 'gif' : 'webp';
+    const anim = await decodeAnimatedImage(file);
     if (!anim) return false;
     const name = String(file.name || 'animación').replace(/\.[a-z0-9]+$/i, '') || 'animación';
     const made = framesToSheet(anim.frames, name);
     if (made.atlas.width > 8192 || made.atlas.height > 8192) {
-      $('imageInfo').textContent = 'El WebP animado es demasiado grande para abrirlo cuadro por cuadro (' +
+      $('imageInfo').textContent = 'El archivo animado es demasiado grande para abrirlo cuadro por cuadro (' +
         made.atlas.width + '×' + made.atlas.height + '). Se muestra el primer cuadro.';
       return false;
     }
@@ -2582,7 +2592,7 @@ void main() {
     $('expFps').value = String(fps);
     state.splitSource = null;
     state.split = null;
-    applySheet(made.parsed, made.atlas, name, '', 'webp');
+    applySheet(made.parsed, made.atlas, name, '', kind);
     return true;
   }
 
@@ -2840,7 +2850,7 @@ void main() {
       frames: parsed.frames,
       anims: parsed.anims,
       animsKey: parsed.anims.map((a) => a.name + ':' + a.frames.length).join('\n'),
-      zip: kind !== 'split' && kind !== 'webp',
+      zip: kind !== 'split' && kind !== 'webp' && kind !== 'gif',
       anim: 0,
       frame: 0,
       cellW: 1,
@@ -2862,8 +2872,8 @@ void main() {
     syncAnimationUI();
 
     const size = imageSize(img);
-    if (kind === 'webp') {
-      $('imageInfo').textContent = (xmlName || 'animación') + ' — WebP animado · ' +
+    if (kind === 'webp' || kind === 'gif') {
+      $('imageInfo').textContent = (xmlName || 'animación') + (kind === 'gif' ? ' — GIF animado · ' : ' — WebP animado · ') +
         parsed.frames.length + ' cuadros de ' + parsed.frames[0].w + '×' + parsed.frames[0].h;
     } else if (kind === 'split') {
       $('imageInfo').textContent = (xmlName || 'imagen') + ' — ' + size[0] + '×' + size[1] +
