@@ -94,85 +94,136 @@ void mainImage() {
 }
 */`
   },
-  glitch: {
-    label: 'Glitch',
-    source: `//SHADERTOY PORT FIX
-#pragma header
-vec2 uv = openfl_TextureCoordv.xy;
-vec2 fragCoord = openfl_TextureCoordv*openfl_TextureSize;
-vec2 iResolution = openfl_TextureSize;
-uniform float iTime;
-#define iChannel0 bitmap
-#define texture flixel_texture2D
-#define fragColor gl_FragColor
-#define mainImage main
-//****MAKE SURE TO remove the parameters from mainImage.
-//SHADERTOY PORT FIX
-
-uniform bool enabled;
-float hash(vec2 p) {
-	float h = dot(p,vec2(127.1,311.7));
-	return -1.0 + 2.0*fract(sin(h)*43758.5453123);
+   rtxLight:{
+    label: `RTXLightning`,
+    source: `#pragma header
+float blendOverlay(float base, float blend) {
+	return base<0.5?(2.0*base*blend):(1.0-2.0*(1.0-base)*(1.0-blend));
+}
+vec3 blendOverlay(vec3 base, vec3 blend) {
+	return vec3(blendOverlay(base.r,blend.r),blendOverlay(base.g,blend.g),blendOverlay(base.b,blend.b));
+}
+vec3 blendOverlay(vec3 base, vec3 blend, float opacity) {
+	return (blendOverlay(base, blend) * opacity + base * (1.0 - opacity));
+}
+float blendColorDodge(float base, float blend) {
+	return (blend==1.0)?blend:min(base/(1.0-blend),1.0);
 }
 
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-
-	vec2 u = f*f*(3.0-2.0*f);
-
-	return mix(mix(hash( i + vec2(0.0,0.0) ), 
-		hash( i + vec2(1.0,0.0) ), u.x),
-	mix( hash( i + vec2(0.0,1.0) ), 
-		hash( i + vec2(1.0,1.0) ), u.x), u.y);
+vec3 blendColorDodge(vec3 base, vec3 blend) {
+	return vec3(blendColorDodge(base.r,blend.r),blendColorDodge(base.g,blend.g),blendColorDodge(base.b,blend.b));
 }
 
-float noise(vec2 p, int oct) {
-	mat2 m = mat2( 1.6,  1.2, -1.2,  1.6 );
-	float f  = 0.0;
-
-	for(int i = 1; i < 3; i++){
-		float mul = 1.0/pow(2.0, float(i));
-		f += mul*noise(p); 
-		p = m*p;
-	}
-
-	return f;
+vec3 blendColorDodge(vec3 base, vec3 blend, float opacity) {
+	return (blendColorDodge(base, blend) * opacity + base * (1.0 - opacity));
 }
 
-void mainImage()
+float blendLighten(float base, float blend) {
+	return max(blend,base);
+}
+vec3 blendLighten(vec3 base, vec3 blend) {
+	return vec3(blendLighten(base.r,blend.r),blendLighten(base.g,blend.g),blendLighten(base.b,blend.b));
+}
+vec3 blendLighten(vec3 base, vec3 blend, float opacity) {
+	return (blendLighten(base, blend) * opacity + base * (1.0 - opacity));
+}
+
+vec3 blendMultiply(vec3 base, vec3 blend) {
+	return base*blend;
+}
+vec3 blendMultiply(vec3 base, vec3 blend, float opacity) {
+	return (blendMultiply(base, blend) * opacity + base * (1.0 - opacity));
+}
+
+float inv(float val)
 {
-    if (!enabled) {
-        gl_FragColor = flixel_texture2D(bitmap, uv);
-        return;
+    return (0.0 - val) + 1.0;
+}
+
+uniform vec4 overlayColor;
+uniform vec4 satinColor;
+uniform vec4 innerShadowColor;
+uniform float innerShadowAngle;
+uniform float innerShadowDistance;
+uniform bool innerShadowOverOutlines;
+uniform float layernumbers;
+uniform float layerseparation;
+
+uniform float hue;
+uniform float saturation;
+uniform float brightness;
+uniform float contrast;
+
+vec3 applyHue(vec3 aColor, float aHue)
+{
+	float angle = radians(aHue);
+	vec3 k = vec3(0.57735, 0.57735, 0.57735);
+	float cosAngle = cos(angle);
+	return aColor * cosAngle + cross(k, aColor) * sin(angle) + k * dot(k, aColor) * (1.0 - cosAngle);
+}
+
+vec3 applyHSBCEffect(vec3 color)
+{
+	color = clamp(color + ((brightness) / 255.0), 0.0, 1.0);
+	color = applyHue(color, hue);
+	color = clamp((color - 0.5) * (1.0 + ((contrast) / 255.0)) + 0.5, 0.0, 1.0);
+	vec3 intensity = vec3(dot(color, vec3(0.30980392156, 0.60784313725, 0.08235294117)));
+	color = clamp(mix(intensity, color, (1.0 + (saturation / 100.0))), 0.0, 1.0);
+	return color;
+}
+
+
+void main()
+{   
+    float SAMPLEDIST = layernumbers + 1.0;	
+    vec2 uv = openfl_TextureCoordv.xy;
+    vec4 spritecolor = flixel_texture2D(bitmap, uv);
+    
+    if (spritecolor.a > 0.001) 
+    {
+        spritecolor.rgb /= spritecolor.a;
+        
+        vec3 originalRGB = spritecolor.rgb;
+        vec3 huedRGB = applyHSBCEffect(originalRGB);
+        
+        huedRGB = blendMultiply(huedRGB, satinColor.rgb, satinColor.a);
+        //originalRGB = blendMultiply(originalRGB, satinColor.rgb, satinColor.a);
+
+        vec2 resFactor = layerseparation / openfl_TextureSize.xy;
+        float offsetX = cos(radians(innerShadowAngle + 90.0));
+        float offsetY = sin(radians(innerShadowAngle + 90.0));
+        vec2 distMult = ((innerShadowOverOutlines ? innerShadowDistance : innerShadowDistance * 2.0) * resFactor) / SAMPLEDIST;
+
+        float totalShadow = 0.0;
+        for (int i = 0; i < int(SAMPLEDIST); i++) 
+        {
+            vec2 sampleUV = uv + vec2(offsetX * (distMult.x * float(i)), offsetY * (distMult.y * float(i)));
+            vec4 col = texture2D(bitmap, sampleUV);
+            float smoothedAlpha = smoothstep(0.0, 0.2, col.a);
+            
+            totalShadow += inv(smoothedAlpha);
+        }
+        
+        totalShadow /= SAMPLEDIST; 
+        float finalShadowOpacity = (innerShadowColor.a * 2.0) * totalShadow;
+
+        float maskedOpacity = finalShadowOpacity;
+
+        if (!innerShadowOverOutlines)
+        {
+            float luma = dot(originalRGB, vec3(0.299, 0.587, 0.114));
+            float outlineMask = smoothstep(0.0, 0.15, luma);
+            maskedOpacity *= outlineMask;
+        }
+
+        spritecolor.rgb = mix(huedRGB, innerShadowColor.rgb, maskedOpacity);
+        
+        spritecolor.rgb = blendLighten(spritecolor.rgb, overlayColor.rgb, overlayColor.a);
+        
+        spritecolor.rgb *= spritecolor.a;
     }
-	vec2 uv = fragCoord.xy / iResolution.xy;
-
-     float glitch = pow(cos(iTime*0.5)*1.0, 0.0);
     
-    
-    if(noise(iTime+vec2(0, 0))*glitch > 0.70){
-		uv.y = mod(uv.y+noise(vec2(iTime*1.0, 0)), 1.0);
-	}
-
-
-	vec2 hp = vec2(0.0, uv.y);
-	float nh = noise(hp*1.0+iTime*1.0, 3) * (noise(hp+iTime*0.3)*0.3);
-	nh += noise(hp*100.0+iTime*10.0, 1)*0.02;
-	float rnd = 0.0;
-	if(glitch > 0.0){
-		rnd = hash(uv);
-		if(glitch < 1.0){
-			rnd *= glitch;
-		}
-	}
-	nh *= glitch + rnd;
-	float r = texture(iChannel0, uv+vec2(nh, 0.08)*nh).r;
-	float g = texture(iChannel0, uv+vec2(nh-0.07, 0.0)*nh).g;
-	float b = texture(iChannel0, uv+vec2(nh, 0.0)*nh).b;
-
-	vec3 col = vec3(r, g, b);
-	fragColor = vec4(col.rgb, flixel_texture2D(bitmap, uv).a);
+    gl_FragColor = spritecolor;
 }`
-  }
+   }
 };
