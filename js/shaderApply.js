@@ -213,7 +213,7 @@ function rebuildParams() {
     } else {
       const isInt = u.type === gl.INT;
       const gm = state.gdMeta[u.name] || {};
-      const inp = numberInput(state.values[u.name], isInt ? 1 : (gm.step || 0.01));
+      const inp = numberInput(state.values[u.name], isInt ? 1 : (gm.step || 0.1));
       inp.classList.add('single');
       if (gm.min !== undefined) inp.min = String(gm.min);
       if (gm.max !== undefined) inp.max = String(gm.max);
