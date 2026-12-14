@@ -463,7 +463,8 @@ async function exportWebp() {
       }
       if (i % 3 === 0 || i === count - 1) {
         bar.style.width = ((i + 1) / count) * 90 + '%';
-        status.textContent = 'Renderizando ' + (i + 1) + '/' + count + ' cuadros…' +
+        status.textContent = 'Renderizando ' + (i + 1) + '/' + count + ' cuadros… · ' +
+          ((performance.now() - t0) / 1000).toFixed(1) + ' s' +
           (pool ? ' · ' + pool.size + ' hilos' : '');
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -488,10 +489,10 @@ async function exportWebp() {
     status.textContent = anim
       ? 'Animación "' + anim.name + '" lista — ' + count + ' cuadros · ' + fps + ' fps · ' +
         dur.toFixed(2) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB · ' +
-        secs + ' s · ' + hilos
+        'exportado en ' + secs + ' s · ' + hilos
       : 'WebP animado listo — ' + count + ' cuadros · ' + fps + ' fps · ' +
         dur.toFixed(1) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB · ' +
-        secs + ' s · ' + hilos;
+        'exportado en ' + secs + ' s · ' + hilos;
   } catch (err) {
     bar.style.width = '0%';
     status.className = 'status err';
@@ -568,7 +569,8 @@ async function exportSheetZip() {
         if (i % 3 === 0 || i === count - 1) {
           bar.style.width = (((a + (i + 1) / count) / total) * 90).toFixed(1) + '%';
           status.textContent = 'Animación ' + (a + 1) + '/' + total + ' · ' + anim.name +
-            ' · cuadro ' + (i + 1) + '/' + count;
+            ' · cuadro ' + (i + 1) + '/' + count + ' · ' +
+            ((performance.now() - t0) / 1000).toFixed(1) + ' s';
           await new Promise((r) => setTimeout(r, 0));
         }
       }
@@ -593,8 +595,8 @@ async function exportSheetZip() {
     download(zip, zipName);
     status.className = 'status ok';
     status.textContent = files.length + ' animaciones en ' + zipName + ' · ' + fps + ' fps · ' +
-      (zip.size / 1024).toFixed(0) + ' KB · ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s · ' +
-      (pool ? pool.size + ' hilos' : '1 hilo');
+      (zip.size / 1024).toFixed(0) + ' KB · exportado en ' +
+      ((performance.now() - t0) / 1000).toFixed(1) + ' s · ' + (pool ? pool.size + ' hilos' : '1 hilo');
   } catch (err) {
     bar.style.width = '0%';
     status.className = 'status err';
