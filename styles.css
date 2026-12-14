@@ -775,6 +775,32 @@ details.code pre {
   transition: width 0.1s linear;
 }
 
+/* ---------- pantalla de carga de la exportación ---------- */
+.exp-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+}
+.exp-screen[hidden] { display: none; }
+body.exp-busy { overflow: hidden; }
+.exp-card {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.exp-card > h2 {
+  font-size: 18px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--head-fg);
+}
+
 /* pantallas angostas */
 @media (max-width: 620px) {
   body { padding: 0 12px 36px; font-size: 17px; }

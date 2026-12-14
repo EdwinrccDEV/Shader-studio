@@ -320,6 +320,15 @@
   </div>
 </main>
 
+<!-- pantalla de carga de la exportación: tapa la UI y deja solo el progreso -->
+<div class="exp-screen" id="expScreen" hidden>
+  <div class="exp-card">
+    <h2 id="expScreenTitle">Exportando…</h2>
+    <div class="progress"><i id="expScreenBar"></i></div>
+    <div class="status busy" id="expScreenText"></div>
+  </div>
+</div>
+
 <input type="file" id="fragFile" accept=".frag,.glsl,.gdshader,.txt,text/plain" hidden />
 <input type="file" id="vertFile" accept=".vert,.glsl,.txt,text/plain" hidden />
 <!-- iOS no reconoce la extensión .astc: la descarta y deja el resto de la lista, así que el archivo

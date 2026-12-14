@@ -30,7 +30,8 @@ self.onmessage = async (e) => {
     const still = mod.encodeRGBA(new Uint8Array(msg.buf), msg.W, msg.H, msg.quality);
     if (!still || !still.length) throw new Error('libwebp no pudo codificar un cuadro.');
     const out = new Uint8Array(still); // copia: se transfiere al hilo principal
-    self.postMessage({ id: msg.id, still: out }, [out.buffer]);
+    // el RGBA vuelve al hilo principal para reusar el mismo buffer
+    self.postMessage({ id: msg.id, still: out, buf: msg.buf }, [out.buffer, msg.buf]);
   } catch (err) {
     self.postMessage({ id: msg.id, error: err && err.message ? err.message : String(err) });
   }
