@@ -239,22 +239,94 @@ function resizeTargets() {
   updateExportInfo();
 }
 
-/** Vuelve transparente el color elegido (borde suave). */
+/** Vuelve transparente el color elegido (borde suave, sin halo). */
 function keyByColor(ctx, w, h, hex) {
   if (!w || !h) return;
   const k = hexToRgb(hex);
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
-  const near = 0.08;
-  const far = 0.3;
-  for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 3] === 0) continue; // fuera de la imagen: no tocar
-    const dr = d[i] / 255 - k[0];
-    const dg = d[i + 1] / 255 - k[1];
-    const db = d[i + 2] / 255 - k[2];
+  const near = 0.06; // diferencia mínima con la clave para no tocar el píxel
+  const far = 0.32;  // diferencia a partir de la cual el píxel es opaco
+  const kr = k[0], kg = k[1], kb = k[2];
+  const keyR = Math.max(1 - kr, 1e-4), keyG = Math.max(1 - kg, 1e-4), keyB = Math.max(1 - kb, 1e-4);
+  const keyRn = Math.max(kr, 1e-4), keyGn = Math.max(kg, 1e-4), keyBn = Math.max(kb, 1e-4);
+  // Opacidad real del píxel si es una mezcla del color clave con un color del sprite.
+  const cover = (p, key, up, down) => (p > key ? (p - key) / up : (key - p) / down);
+  const clean = (i, a0) => {
+    const r = d[i] / 255;
+    const g = d[i + 1] / 255;
+    const b = d[i + 2] / 255;
+    const dr = r - kr, dg = g - kg, db = b - kb;
     const dist = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db));
-    if (dist <= near) d[i + 3] = 0;
-    else if (dist < far) d[i + 3] = Math.round((d[i + 3] * (dist - near)) / (far - near));
+    if (dist <= near) { d[i + 3] = 0; return; }
+    if (dist >= far) return;
+    const pc = Math.min(1, Math.max(
+      cover(r, kr, keyR, keyRn),
+      cover(g, kg, keyG, keyGn),
+      cover(b, kb, keyB, keyBn)
+    ));
+    if (pc <= near) { d[i + 3] = 0; return; }
+    const a = (pc - near) / (1 - near);
+    d[i + 3] = Math.round(a0 * a);
+    // Descontaminar: quitar el color clave mezclado en el borde.
+    const inv = 1 / a;
+    const keep = 1 - a;
+    d[i] = Math.max(0, Math.min(255, Math.round((r - keep * kr) * inv * 255)));
+    d[i + 1] = Math.max(0, Math.min(255, Math.round((g - keep * kg) * inv * 255)));
+    d[i + 2] = Math.max(0, Math.min(255, Math.round((b - keep * kb) * inv * 255)));
+  };
+
+  const done = new Uint8Array(w * h);
+  for (let p = 0, i = 0; p < done.length; p++, i += 4) {
+    const a0 = d[i + 3];
+    if (a0 === 0) { done[p] = 1; continue; } // fuera de la imagen: no tocar
+    const before = a0;
+    clean(i, a0);
+    if (d[i + 3] !== before) done[p] = 1;
+  }
+
+  // Segunda pasada: el borde que toca el fondo transparente suele ser una mezcla
+  // clara del color clave; se limpia aunque esté lejos del color exacto.
+  const edgeFar = 0.55;
+  const alpha = new Uint8Array(w * h);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let p = 0; p < w * h; p++) alpha[p] = d[p * 4 + 3];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const i = p * 4;
+        if (done[p] || alpha[p] === 0) continue;
+        let border = false;
+        for (let dy = -1; dy <= 1 && !border; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if ((dx === 0 && dy === 0) || nx < 0 || nx >= w) continue;
+            if (alpha[ny * w + nx] === 0) { border = true; break; }
+          }
+        }
+        if (!border) continue;
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const dist = Math.max(Math.abs(r - kr), Math.abs(g - kg), Math.abs(b - kb));
+        if (dist >= edgeFar) { done[p] = 1; continue; }
+        done[p] = 1;
+        const a0 = alpha[p];
+        const pc = Math.min(1, Math.max(
+          cover(r, kr, keyR, keyRn),
+          cover(g, kg, keyG, keyGn),
+          cover(b, kb, keyB, keyBn)
+        ));
+        if (pc <= near) { d[i + 3] = 0; continue; }
+        const a = (pc - near) / (1 - near);
+        d[i + 3] = Math.round(a0 * a);
+        const inv = 1 / a;
+        const keep = 1 - a;
+        d[i] = Math.max(0, Math.min(255, Math.round((r - keep * kr) * inv * 255)));
+        d[i + 1] = Math.max(0, Math.min(255, Math.round((g - keep * kg) * inv * 255)));
+        d[i + 2] = Math.max(0, Math.min(255, Math.round((b - keep * kb) * inv * 255)));
+      }
+    }
   }
   ctx.putImageData(img, 0, 0);
 }
