@@ -26,7 +26,7 @@ function wireEvents() {
   $('applyFrag').addEventListener('click', () => {
     $('shaderPreset').value = 'custom';
     syncPresetButtons();
-    applyShader($('fragSource').value, 'personalizado');
+    applyShader($('fragSource').value);
   });
 
   $('resetFrag').addEventListener('click', () => {
@@ -89,7 +89,7 @@ function wireEvents() {
     state.splitSource = null;
     state.split = null;
     clearSheet();
-    $('imageInfo').textContent = 'Sin imagen cargada.';
+    $('imageInfo').textContent = t('sec2.imageInfoDefault');
     refreshImageTexture();
     checkShaderAlpha();
     requestRender();
@@ -110,7 +110,7 @@ function wireEvents() {
 
   $('sizeFromImage').addEventListener('click', () => {
     if (!state.image) {
-      $('imageInfo').textContent = 'Cargá una imagen primero para usar su tamaño.';
+      $('imageInfo').textContent = t('main.imageHint');
       return;
     }
     const size = imageSize(state.image);
@@ -246,17 +246,23 @@ function guardUnload() {
   window.addEventListener('beforeunload', (e) => {
     if (!dirty) return undefined;
     e.preventDefault();
-    e.returnValue = 'Hay cambios sin guardar en Shader Studio.';
+    e.returnValue = t('main.unloadWarn');
     return e.returnValue;
   });
 }
 
-function init() {
+async function init() {
+  try {
+    await initI18n();
+  } catch (err) {
+    // sin traducciones: quedan los textos del HTML
+  }
+  wireLanguageSelect();
   try {
     initGL();
   } catch (err) {
     $('shaderStatus').className = 'status err';
-    $('shaderStatus').textContent = 'WebGL no está disponible: ' + (err && err.message ? err.message : err);
+    $('shaderStatus').textContent = t('main.webglUnavailable', { err: err && err.message ? err.message : err });
     return;
   }
   wireEvents();
@@ -290,10 +296,10 @@ async function loadBuildInfo() {
     const when = info && info.date ? new Date(info.date) : null;
     if (sha.length < 7 || !when || isNaN(when.getTime())) return;
     $('statsBuild').textContent = sha.slice(0, 7);
-    $('statsBuildDate').textContent = when.toLocaleDateString('es', {
+    $('statsBuildDate').textContent = when.toLocaleDateString(i18n.lang, {
       day: 'numeric', month: 'short', year: 'numeric'
     });
-    chip.title = 'Commit ' + sha + ' · ' + when.toLocaleString('es');
+    chip.title = 'Commit ' + sha + ' · ' + when.toLocaleString(i18n.lang);
     chip.hidden = false;
   } catch (err) {
     // sin red o API bloqueada: el chip no se muestra

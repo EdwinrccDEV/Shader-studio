@@ -9,9 +9,9 @@ function createShader(type, src, label) {
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(sh) || 'error desconocido';
+    const log = gl.getShaderInfoLog(sh) || t('gl.unknown');
     gl.deleteShader(sh);
-    throw new Error('Error compilando el ' + label + ':\n' + log);
+    throw new Error(t('gl.compileError', { label: label, log: log }));
   }
   return sh;
 }
@@ -27,9 +27,9 @@ function buildProgram(fragSrc, vertGlsl) {
   gl.deleteShader(vs);
   gl.deleteShader(fs);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(prog) || 'error desconocido';
+    const log = gl.getProgramInfoLog(prog) || t('gl.unknown');
     gl.deleteProgram(prog);
-    throw new Error('Error enlazando el programa:\n' + log);
+    throw new Error(t('gl.linkError', { log: log }));
   }
   return prog;
 }
@@ -130,7 +130,7 @@ function initGL() {
   let gl = null;
   try { gl = glCanvas.getContext('webgl2', attrs); } catch (e) { gl = null; }
   if (!gl) gl = glCanvas.getContext('webgl', attrs) || glCanvas.getContext('experimental-webgl', attrs);
-  if (!gl) throw new Error('Tu navegador no tiene WebGL disponible.');
+  if (!gl) throw new Error(t('gl.noWebgl'));
 
   state.es3 = !!(window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext);
   state.glCanvas = glCanvas;
@@ -214,7 +214,7 @@ function resizeTargets() {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, state.sceneTex, 0);
   const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  if (!ok) throw new Error('No se pudo crear el buffer de render ' + W + '×' + H + '.');
+  if (!ok) throw new Error(t('gl.bufferError', { w: W, h: H }));
 
   // textura de salida
   if (state.outTex) gl.deleteTexture(state.outTex);
@@ -231,7 +231,7 @@ function resizeTargets() {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, state.outTex, 0);
   const okOut = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  if (!okOut) throw new Error('No se pudo crear la salida de ' + W + '×' + H + '.');
+  if (!okOut) throw new Error(t('gl.outputError', { w: W, h: H }));
 
   refreshImageTexture();
   layoutView();

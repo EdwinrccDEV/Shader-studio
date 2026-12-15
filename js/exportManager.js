@@ -22,7 +22,7 @@ async function exportPng() {
   const status = $('expStatus');
   try {
     status.className = 'status busy';
-    status.textContent = 'Generando PNG…';
+    status.textContent = t('exp.generatingPng');
     const px = grabFrame(state.time);
     const c = document.createElement('canvas');
     c.width = state.W;
@@ -30,14 +30,14 @@ async function exportPng() {
     const ctx = c.getContext('2d');
     ctx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), state.W, state.H), 0, 0);
     const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
-    if (!blob) throw new Error('El navegador no pudo generar el PNG.');
+    if (!blob) throw new Error(t('exp.pngFail'));
     const t = Math.round(state.time * 100) / 100;
     download(blob, baseName() + '-t' + t.toFixed(2) + '.png');
     status.className = 'status ok';
-    status.textContent = 'PNG listo — ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB';
+    status.textContent = t('exp.pngReady', { w: state.W, h: state.H, kb: (blob.size / 1024).toFixed(1) });
   } catch (err) {
     status.className = 'status err';
-    status.textContent = 'Error al exportar PNG: ' + (err && err.message ? err.message : err);
+    status.textContent = t('exp.pngError', { msg: err && err.message ? err.message : err });
   }
 }
 
@@ -48,7 +48,7 @@ function loadScript(src) {
     const s = document.createElement('script');
     s.src = src;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error('No se pudo cargar ' + src));
+    s.onerror = () => reject(new Error(t('exp.scriptFail', { src: src })));
     document.head.appendChild(s);
   });
 }
@@ -58,7 +58,7 @@ function loadWebP() {
     webpPromise = (async () => {
       await loadScript('lib/webp-wasm-binary.js');
       await loadScript('lib/webp-wasm.js');
-      if (typeof window.__WebPModule !== 'function') throw new Error('Codificador WebP no disponible.');
+      if (typeof window.__WebPModule !== 'function') throw new Error(t('exp.encoderUnavailable'));
       const b64 = window.__WEBP_WASM_BASE64 || '';
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
@@ -105,7 +105,7 @@ function packAnmf(bytes, W, H, durationMs) {
     }
     p += 8 + size + (size & 1);
   }
-  if (!still.length) throw new Error('libwebp no pudo codificar un cuadro.');
+  if (!still.length) throw new Error(t('exp.frameFail'));
 
   // sin recorte
   const data = new Uint8Array(still.reduce((n, c) => n + c.length, 0));
@@ -126,7 +126,7 @@ function packAnmf(bytes, W, H, durationMs) {
 function encodeWebpFrame(mod, rgba, W, H, quality, durationMs) {
   // encodeRGBA hace un WebP suelto: 2,4× más rápido que encodeAnimation con 1 cuadro.
   const bytes = mod.encodeRGBA(rgba, W, H, quality);
-  if (!bytes || !bytes.length) throw new Error('libwebp no pudo codificar un cuadro.');
+  if (!bytes || !bytes.length) throw new Error(t('exp.frameFail'));
   return packAnmf(bytes, W, H, durationMs);
 }
 
@@ -206,7 +206,7 @@ async function createWebpPool() {
     pool.dead = true;
     for (const w of pool.workers) w.terminate();
     pool.workers.length = 0;
-    for (const p of pool.waiters.values()) p.reject(new Error('El codificador WebP en paralelo se detuvo.'));
+    for (const p of pool.waiters.values()) p.reject(new Error(t('exp.poolStopped')));
     pool.waiters.clear();
   };
   pool.stop = stop;
@@ -232,7 +232,7 @@ async function createWebpPool() {
   // prueba: cada worker codifica un cuadro chico antes de confiar en él
   const probes = pool.workers.map(() => poolSend(pool, new Uint8Array(16 * 16 * 4).fill(128), 16, 16, 75));
   const timeout = new Promise((resolve, reject) => {
-    setTimeout(() => reject(new Error('sin respuesta del worker')), 5000);
+    setTimeout(() => reject(new Error(t('exp.workerTimeout'))), 5000);
   });
   return Promise.race([Promise.all(probes), timeout]).then(
     () => pool,
@@ -261,7 +261,7 @@ function poolRgba(pool, W, H) {
 function poolSend(pool, rgba, W, H, quality) {
   return new Promise((resolve, reject) => {
     if (pool.dead || !pool.workers.length) {
-      reject(new Error('El codificador WebP en paralelo no está disponible.'));
+      reject(new Error(t('exp.poolUnavailable')));
       return;
     }
     const w = pool.workers[pool.next % pool.workers.length];
@@ -451,7 +451,7 @@ async function exportWebp() {
   const anim = sheetAnimInfo();
   if (!state.hasTime && !anim) {
     status.className = 'status err';
-    status.textContent = 'Shader estático y sin spritesheet: exportá PNG.';
+    status.textContent = t('exp.staticWebp');
     return;
   }
 
@@ -468,16 +468,16 @@ async function exportWebp() {
   btn.disabled = true;
   $('exportPng').disabled = true;
   bar.style.width = '0%';
-  expScreenOpen('Exportando WebP animado…');
+  expScreenOpen(t('exp.exportingWebp'));
 
   try {
     status.className = 'status busy';
-    expProgress('Preparando el codificador WebP…', '0%');
+    expProgress(t('exp.preparingPool'), '0%');
     pool = await ensureWebpPool();
     let mod = null;
     if (!pool) {
       // sin Workers (por ejemplo desde file://): camino de siempre, un núcleo
-      expProgress('Preparando el codificador WebP (libwebp en WebAssembly)…', '0%');
+      expProgress(t('exp.preparingWasm'), '0%');
       mod = await loadWebP();
     }
 
@@ -486,7 +486,7 @@ async function exportWebp() {
     // cuadros en curso: se codifican en paralelo y se agregan en orden
     const pending = [];
     const ahead = pool ? pool.size * 2 : 0;
-    expProgress('Renderizando 0/' + count + ' cuadros…', '0%');
+    expProgress(t('exp.rendering', { done: 0, count: count }), '0%');
     for (let i = 0; i < count; i++) {
       const t = (i / fps) * state.speed;
       if (anim) {
@@ -507,19 +507,19 @@ async function exportWebp() {
         mux.addFrame(encodeWebpFrame(mod, rgba, state.W, state.H, quality, frameMs));
       }
       if (i % 3 === 0 || i === count - 1) {
-        expProgress('Renderizando ' + (i + 1) + '/' + count + ' cuadros… · ' +
-          ((performance.now() - t0) / 1000).toFixed(1) + ' s' +
-          (pool ? ' · ' + pool.size + ' hilos' : ''), ((i + 1) / count) * 90 + '%');
+        expProgress(t('exp.renderingTime', {
+          done: i + 1, count: count, secs: ((performance.now() - t0) / 1000).toFixed(1)
+        }) + (pool ? t('exp.threadsMany', { n: pool.size }) : ''), ((i + 1) / count) * 90 + '%');
         await new Promise((r) => setTimeout(r, 0));
       }
     }
     while (pending.length) mux.addFrame(await pending.shift());
 
-    expProgress('Armando el WebP animado…', '95%');
+    expProgress(t('exp.muxingWebp'), '95%');
     await new Promise((r) => setTimeout(r, 0));
     const blob = mux.finish();
     if (!blob) {
-      throw new Error('libwebp no pudo codificar ' + count + ' cuadros de ' + state.W + '×' + state.H + '.');
+      throw new Error(t('exp.libwebpCount', { count: count, w: state.W, h: state.H }));
     }
 
     bar.style.width = '100%';
@@ -529,18 +529,15 @@ async function exportWebp() {
     download(blob, (anim ? (slug || 'animacion') : baseName()) + '-' + count + 'f-' + fps + 'fps.webp');
     status.className = 'status ok';
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    const hilos = pool ? pool.size + ' hilos' : '1 hilo';
+    const threads = pool ? t('exp.threadsMany', { n: pool.size }) : t('exp.threadsOne');
+    const kb = (blob.size / 1024).toFixed(1);
     status.textContent = anim
-      ? 'Animación "' + anim.name + '" lista — ' + count + ' cuadros · ' + fps + ' fps · ' +
-        dur.toFixed(2) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB · ' +
-        'exportado en ' + secs + ' s · ' + hilos
-      : 'WebP animado listo — ' + count + ' cuadros · ' + fps + ' fps · ' +
-        dur.toFixed(1) + ' s · ' + state.W + '×' + state.H + ' · ' + (blob.size / 1024).toFixed(1) + ' KB · ' +
-        'exportado en ' + secs + ' s · ' + hilos;
+      ? t('exp.animReady', { name: anim.name, count: count, fps: fps, dur: dur.toFixed(2), w: state.W, h: state.H, kb: kb, secs: secs, threads: threads })
+      : t('exp.webpReady', { count: count, fps: fps, dur: dur.toFixed(1), w: state.W, h: state.H, kb: kb, secs: secs, threads: threads });
   } catch (err) {
     bar.style.width = '0%';
     status.className = 'status err';
-    status.textContent = 'Error al exportar WebP: ' + (err && err.message ? err.message : err);
+    status.textContent = t('exp.webpError', { msg: err && err.message ? err.message : err });
   } finally {
     expScreenClose();
     // vuelve el cuadro que veía el usuario
@@ -582,11 +579,11 @@ async function exportSheetZip() {
   $('exportWebp').disabled = true;
   $('exportZip').disabled = true;
   bar.style.width = '0%';
-  expScreenOpen('Exportando ' + total + ' animaciones…');
+  expScreenOpen(t('exp.exportingAnims', { total: total }));
 
   try {
     status.className = 'status busy';
-    expProgress('Preparando el codificador WebP…', '0%');
+    expProgress(t('exp.preparingPool'), '0%');
     pool = await ensureWebpPool();
     let mod = null;
     if (!pool) mod = await loadWebP();
@@ -615,17 +612,17 @@ async function exportSheetZip() {
           mux.addFrame(encodeWebpFrame(mod, rgba, state.W, state.H, quality, frameMs));
         }
         if (i % 3 === 0 || i === count - 1) {
-          expProgress('Animación ' + (a + 1) + '/' + total + ' · ' + anim.name +
-            ' · cuadro ' + (i + 1) + '/' + count + ' · ' +
-            ((performance.now() - t0) / 1000).toFixed(1) + ' s',
-            (((a + (i + 1) / count) / total) * 90).toFixed(1) + '%');
+          expProgress(t('exp.animProgress', {
+            a: a + 1, total: total, name: anim.name, i: i + 1, count: count,
+            secs: ((performance.now() - t0) / 1000).toFixed(1)
+          }), (((a + (i + 1) / count) / total) * 90).toFixed(1) + '%');
           await new Promise((r) => setTimeout(r, 0));
         }
       }
       while (pending.length) mux.addFrame(await pending.shift());
       const blob = mux.finish();
       if (!blob) {
-        throw new Error('libwebp no pudo codificar "' + anim.name + '".');
+        throw new Error(t('exp.libwebpAnim', { name: anim.name }));
       }
       const base = fileSlug(anim.name);
       let name = base;
@@ -635,20 +632,22 @@ async function exportSheetZip() {
       await new Promise((r) => setTimeout(r, 0));
     }
 
-    expProgress('Armando el ZIP con ' + files.length + ' animaciones…', '95%');
+    expProgress(t('exp.zipping', { total: files.length }), '95%');
     await new Promise((r) => setTimeout(r, 20));
     const zip = makeZip(files);
     const zipName = fileSlug(String(s.name || 'spritesheet').replace(/\.xml$/i, '')) + '-animaciones.zip';
     bar.style.width = '100%';
     download(zip, zipName);
     status.className = 'status ok';
-    status.textContent = files.length + ' animaciones en ' + zipName + ' · ' + fps + ' fps · ' +
-      (zip.size / 1024).toFixed(0) + ' KB · exportado en ' +
-      ((performance.now() - t0) / 1000).toFixed(1) + ' s · ' + (pool ? pool.size + ' hilos' : '1 hilo');
+    status.textContent = t('exp.zipReady', {
+      count: files.length, zip: zipName, fps: fps, kb: (zip.size / 1024).toFixed(0),
+      secs: ((performance.now() - t0) / 1000).toFixed(1),
+      threads: pool ? t('exp.threadsMany', { n: pool.size }) : t('exp.threadsOne')
+    });
   } catch (err) {
     bar.style.width = '0%';
     status.className = 'status err';
-    status.textContent = 'Error al exportar el ZIP: ' + (err && err.message ? err.message : err);
+    status.textContent = t('exp.zipError', { msg: err && err.message ? err.message : err });
   } finally {
     expScreenClose();
     // vuelve animación y cuadro

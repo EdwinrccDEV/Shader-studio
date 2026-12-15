@@ -42,14 +42,14 @@ function useLoadedImage(img, name, bytes) {
 /** Carga un .astc. */
 function loadAstcImage(file) {
   if (!window.ASTC) {
-    $('imageInfo').textContent = 'No se cargó lib/astc.js: no se pueden abrir .astc.';
+    $('imageInfo').textContent = t('image.astcMissing');
     return;
   }
-  $('imageInfo').textContent = 'Decodificando ' + file.name + '…';
+  $('imageInfo').textContent = t('image.decoding', { name: file.name });
   window.ASTC.canvasFromBlob(file).then((canvas) => {
     useLoadedImage(canvas, file.name, file.size);
   }).catch((err) => {
-    $('imageInfo').textContent = 'ASTC: ' + ((err && err.message) || err);
+    $('imageInfo').textContent = t('image.astcPrefix', { msg: (err && err.message) || err });
   });
 }
 
@@ -64,15 +64,15 @@ async function loadImageFile(file) {
   let animNote = '';
   // WebP o GIF animado: cada cuadro, no solo el primero
   if (!state.sheetPending && isAnimatedFile(file)) {
-    $('imageInfo').textContent = 'Leyendo ' + file.name + '…';
+    $('imageInfo').textContent = t('image.reading', { name: file.name });
     const made = await loadAnimatedImage(file);
     if (made === 'ok') return;
     if (made === 'big') {
-      animNote = 'la animación es demasiado grande para abrirla cuadro por cuadro';
+      animNote = t('image.animBig');
     } else if (typeof window.ImageDecoder !== 'function' && animatedMime(file) !== 'image/gif') {
-      animNote = 'este navegador no abre WebP animados: probá Chrome, Edge o un Firefox nuevo';
+      animNote = t('image.animUnsupported');
     } else {
-      animNote = 'no se pudo leer la animación, se muestra el primer cuadro';
+      animNote = t('image.animFailed');
     }
   }
   const url = URL.createObjectURL(file);
@@ -83,7 +83,7 @@ async function loadImageFile(file) {
     URL.revokeObjectURL(url);
   };
   img.onerror = () => {
-    $('imageInfo').textContent = 'No se pudo abrir la imagen.';
+    $('imageInfo').textContent = t('image.openFail');
     URL.revokeObjectURL(url);
   };
   img.src = url;
@@ -369,7 +369,7 @@ async function loadAnimatedImage(file) {
   const kind = animatedMime(file) === 'image/gif' ? 'gif' : 'webp';
   const anim = await decodeAnimatedImage(file);
   if (!anim) return 'none';
-  const name = String(file.name || 'animación').replace(/\.[a-z0-9]+$/i, '') || 'animación';
+  const name = String(file.name || t('image.animFallback')).replace(/\.[a-z0-9]+$/i, '') || t('image.animFallback');
   const made = framesToSheet(anim.frames, name);
   if (made.atlas.width > 8192 || made.atlas.height > 8192) return 'big';
   let fps = expFps();
@@ -412,14 +412,14 @@ function syncSplitUI() {
   if (iw % n !== 0 && ih % n === 0) { cols = 1; rows = n; }
   const fw = Math.floor(iw / cols);
   const fh = Math.floor(ih / rows);
-  $('splitInfo').textContent = fw > 0 && fh > 0 ? n + ' cuadros de ' + fw + '×' + fh : 'no entra';
+  $('splitInfo').textContent = fw > 0 && fh > 0 ? t('split.info', { n: n, w: fw, h: fh }) : t('split.noFit');
 }
 
 /** Corta la imagen cargada en N cuadros iguales. */
 function splitImage(count) {
   const src = state.splitSource;
   if (!src) {
-    $('imageInfo').textContent = 'Cargá una imagen estática para dividirla.';
+    $('imageInfo').textContent = t('split.needStatic');
     return;
   }
   const size = imageSize(src.image);
@@ -432,10 +432,10 @@ function splitImage(count) {
   const fw = Math.floor(iw / cols);
   const fh = Math.floor(ih / rows);
   if (fw < 2 || fh < 2) {
-    $('imageInfo').textContent = 'No se puede dividir ' + iw + '×' + ih + ' en ' + n + ' cuadros.';
+    $('imageInfo').textContent = t('split.cant', { w: iw, h: ih, n: n });
     return;
   }
-  const name = String(src.name || 'animación').replace(/\.[a-z0-9]+$/i, '') || 'animación';
+  const name = String(src.name || t('image.animFallback')).replace(/\.[a-z0-9]+$/i, '') || t('image.animFallback');
   const frames = [];
   const list = [];
   for (let i = 0; i < n; i++) {

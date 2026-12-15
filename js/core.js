@@ -19,6 +19,11 @@ const state = {
   values: {},
   source: '',
   shaderLabel: '—',
+  shaderLabelCustom: false,
+  presetKey: null,
+  spriteRequired: false,
+  statusOk: false,
+  statusInfo: null,
   vertSource: null,      // .vert de OpenFL activo (null = quad de pantalla completa)
   vertName: '',
   vertGlsl: '',
@@ -81,13 +86,13 @@ function syncAnimationUI() {
   $('rewind').disabled = !on;
   $('speed').disabled = !on;
   $('time').disabled = !on;
-  $('playBtn').textContent = on ? (state.playing ? 'Pausa' : 'Play') : 'Estático';
+  $('playBtn').textContent = on ? (state.playing ? t('common.pause') : t('common.play')) : t('common.static');
   $('playBtn').classList.toggle('primary', on && !state.playing);
 
   const mode = state.hasTime ? 'anim' : 'static';
   if (state.chipMode !== mode) {
     state.chipMode = mode;
-    $('chipTime').innerHTML = on ? 't <b id="statsTime">0.00</b>s' : 'estático';
+    $('chipTime').innerHTML = on ? 't <b id="statsTime">0.00</b>s' : t('chip.static');
   }
   setStatsTime(state.time.toFixed(2));
 }
@@ -127,21 +132,22 @@ function updateExportInfo() {
 
   if (!state.hasTime && !anim) {
     webpBtn.disabled = true;
-    info.textContent = 'Shader estático: 1 cuadro de ' + state.W + '×' + state.H +
-      '. Usá Exportar PNG.';
+    info.textContent = t('export.static', { w: state.W, h: state.H });
     syncTimeline();
     return;
   }
   webpBtn.disabled = !!state.exporting;
   if (anim) {
-    info.textContent = 'Animación “' + anim.name + '” · ' + anim.total + ' cuadros a ' + anim.fps +
-      ' fps · salida ' + frames + ' cuadros a ' + fps + ' fps (' + dur.toFixed(2) + ' s) · ' +
-      state.W + '×' + state.H;
+    info.textContent = t('export.infoAnim', {
+      name: anim.name, total: anim.total, fps: anim.fps, frames: frames, outFps: fps,
+      dur: dur.toFixed(2), w: state.W, h: state.H
+    });
     syncTimeline();
     return;
   }
-  info.textContent = 'Resultado: ' + frames + ' cuadros · ' + dur.toFixed(2) + ' s · ' +
-    fps + ' fps (' + ms + ' ms por cuadro) · ' + state.W + '×' + state.H;
+  info.textContent = t('export.infoResult', {
+    frames: frames, dur: dur.toFixed(2), fps: fps, ms: ms, w: state.W, h: state.H
+  });
   syncTimeline();
 }
 
@@ -205,14 +211,14 @@ function checkShaderAlpha() {
       syncOutputUI();
       present();
     }
-    warn.textContent = 'Shader sin alfa: el cuadro sale transparente. Canal alfa en “Desde el brillo”.';
+    warn.textContent = t('alpha.warnClear');
   } else if (flatOpaque) {
     if (!state.alphaTouched && state.output.alpha !== 'source') {
       state.output.alpha = 'source';
       syncOutputUI();
       present();
     }
-    warn.textContent = 'Shader con alfa 1 en todo el cuadro: el fondo tapa el sprite. Canal alfa en “Del cuadro”.';
+    warn.textContent = t('alpha.warnOpaque');
   } else {
     warn.textContent = '';
   }

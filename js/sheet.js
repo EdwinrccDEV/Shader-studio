@@ -5,7 +5,7 @@
 function parseSheetXml(text) {
   const doc = new DOMParser().parseFromString(String(text), 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) {
-    throw new Error('El XML no se pudo leer: ¿es el atlas Sparrow de FNF?');
+    throw new Error(t('sheet.xmlError'));
   }
   let nodes = doc.getElementsByTagName('SubTexture');
   if (!nodes.length) nodes = doc.getElementsByTagName('subTexture');
@@ -21,7 +21,7 @@ function parseSheetXml(text) {
     if (!(w > 0) || !(h > 0)) continue;
     const trimmed = el.getAttribute('frameX') !== null;
     frames.push({
-      name: (el.getAttribute('name') || '').trim() || 'cuadro ' + frames.length,
+      name: (el.getAttribute('name') || '').trim() || t('tl.frame') + ' ' + frames.length,
       x: num(el, 'x', 0),
       y: num(el, 'y', 0),
       w: w,
@@ -33,7 +33,7 @@ function parseSheetXml(text) {
       fh: Math.max(1, trimmed ? num(el, 'frameHeight', h) : h)
     });
   }
-  if (!frames.length) throw new Error('El XML no tiene cuadros (SubTexture) con tamaño.');
+  if (!frames.length) throw new Error(t('sheet.xmlNoFrames'));
 
   // animación = nombre sin el número final
   const anims = [];
@@ -141,7 +141,7 @@ function syncSheetUI() {
     s.anims.forEach((a, i) => {
       const o = document.createElement('option');
       o.value = String(i);
-      o.textContent = a.name + ' · ' + a.frames.length + (a.frames.length === 1 ? ' cuadro' : ' cuadros');
+      o.textContent = a.name + ' · ' + a.frames.length + ' ' + tn('sheet.framesOne', 'sheet.framesOther', a.frames.length);
       sel.appendChild(o);
     });
     sel.dataset.key = s.animsKey;
@@ -161,7 +161,7 @@ function syncSheetUI() {
   range.value = String(s.frame);
   $('sheetFrameOut').textContent = (s.frame + 1) + ' / ' + total;
   // un solo estado de reproducción
-  $('sheetPlay').textContent = state.playing ? 'Pausar' : 'Reproducir';
+  $('sheetPlay').textContent = state.playing ? t('common.pause') : t('common.play');
 }
 
 function applySheet(parsed, img, xmlName, pngName, kind) {
@@ -170,7 +170,7 @@ function applySheet(parsed, img, xmlName, pngName, kind) {
   state.sheetPending = null;
   const sheet = {
     image: img,
-    name: xmlName || 'spritesheet',
+    name: xmlName || t('sheet.sheetFallback'),
     frames: parsed.frames,
     anims: parsed.anims,
     animsKey: parsed.anims.map((a) => a.name + ':' + a.frames.length).join('\n'),
@@ -197,15 +197,21 @@ function applySheet(parsed, img, xmlName, pngName, kind) {
 
   const size = imageSize(img);
   if (kind === 'webp' || kind === 'gif') {
-    $('imageInfo').textContent = (xmlName || 'animación') + (kind === 'gif' ? ' — GIF animado · ' : ' — WebP animado · ') +
-      parsed.frames.length + ' cuadros de ' + parsed.frames[0].w + '×' + parsed.frames[0].h;
+    $('imageInfo').textContent = t(kind === 'gif' ? 'sheet.gifInfo' : 'sheet.webpInfo', {
+      name: xmlName || t('image.animFallback'), n: parsed.frames.length,
+      w: parsed.frames[0].w, h: parsed.frames[0].h
+    });
   } else if (kind === 'split') {
-    $('imageInfo').textContent = (xmlName || 'imagen') + ' — ' + size[0] + '×' + size[1] +
-      ' · ' + parsed.frames.length + ' cuadros de ' + parsed.frames[0].w + '×' + parsed.frames[0].h;
+    $('imageInfo').textContent = t('sheet.splitInfo', {
+      name: xmlName || t('sheet.imageFallback'), w: size[0], h: size[1],
+      n: parsed.frames.length, fw: parsed.frames[0].w, fh: parsed.frames[0].h
+    });
   } else {
-    $('imageInfo').textContent = (xmlName || 'spritesheet') + ' — hoja ' + size[0] + '×' + size[1] +
-      (pngName ? ' (' + pngName + ')' : '') + ' · ' + parsed.frames.length + ' cuadros · ' +
-      parsed.anims.length + ' animaciones';
+    const animsText = parsed.anims.length + ' ' + tn('sheet.animsOne', 'sheet.animsOther', parsed.anims.length);
+    $('imageInfo').textContent = t('sheet.fileInfo', {
+      name: xmlName || t('sheet.sheetFallback'), w: size[0], h: size[1],
+      png: pngName ? ' (' + pngName + ')' : '', n: parsed.frames.length, anims: animsText
+    });
   }
   state.splitSource = null;
   state.split = null;
@@ -280,7 +286,7 @@ function loadSheetFiles(files) {
   // iOS puede entregar un type vacío: también se mira la extensión
   const imgFile = list.filter((f) => /^image\//.test(f.type || '') || /\.(png|jpe?g|webp|gif)$/i.test(f.name || ''))[0];
   if (!xmlFile) {
-    $('imageInfo').textContent = 'Elegí el XML del spritesheet (Sparrow).';
+    $('imageInfo').textContent = t('sheet.pickXml');
     return;
   }
   readTextFile(xmlFile, (text) => {
@@ -293,14 +299,14 @@ function loadSheetFiles(files) {
     }
     if (astcFile) {
       if (!window.ASTC) {
-        $('imageInfo').textContent = 'No se cargó lib/astc.js: no se pueden abrir .astc.';
+        $('imageInfo').textContent = t('image.astcMissing');
         return;
       }
-      $('imageInfo').textContent = 'Decodificando ' + astcFile.name + '…';
+      $('imageInfo').textContent = t('image.decoding', { name: astcFile.name });
       window.ASTC.canvasFromBlob(astcFile).then((canvas) => {
         applySheet(parsed, canvas, xmlFile.name, astcFile.name);
       }).catch((err) => {
-        $('imageInfo').textContent = 'ASTC: ' + ((err && err.message) || err);
+        $('imageInfo').textContent = t('image.astcPrefix', { msg: (err && err.message) || err });
       });
       return;
     }
@@ -313,7 +319,7 @@ function loadSheetFiles(files) {
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
-        $('imageInfo').textContent = 'No se pudo abrir la imagen del spritesheet.';
+        $('imageInfo').textContent = t('sheet.openImageFail');
       };
       img.src = url;
       return;
@@ -325,8 +331,10 @@ function loadSheetFiles(files) {
       return;
     }
     state.sheetPending = { parsed: parsed, name: xmlFile.name };
-    $('imageInfo').textContent = xmlFile.name + ' — ' + parsed.frames.length + ' cuadros, ' +
-      parsed.anims.length + ' animaciones. Falta el PNG: cargalo o arrastrá XML + PNG juntos.';
+    $('imageInfo').textContent = t('sheet.missingPng', {
+      name: xmlFile.name, n: parsed.frames.length,
+      anims: parsed.anims.length + ' ' + tn('sheet.animsOne', 'sheet.animsOther', parsed.anims.length)
+    });
   });
 }
 
@@ -349,14 +357,14 @@ function atlasAnims(atlas) {
 /** Arma la hoja desde el atlas. */
 function applyAtlas(atlas, name) {
   const list = atlasAnims(atlas);
-  if (!list.length) throw new Error('El spritemap no tiene animaciones visibles.');
+  if (!list.length) throw new Error(t('sheet.noAnims'));
 
   const anims = list.map((a) => {
     const box = atlas.getBounds(a) || [0, 0, 1, 1];
     const ox = Math.floor(box[0]);
     const oy = Math.floor(box[1]);
     return {
-      name: a.name || 'animación',
+      name: a.name || t('sheet.animFallback'),
       tl: a.tl,
       start: a.start,
       ox: ox,
@@ -398,8 +406,10 @@ function applyAtlas(atlas, name) {
   setTime(0); // la hoja arranca en el cuadro 0 y el timeline también
   syncAnimationUI();
 
-  $('imageInfo').textContent = sheet.name + ' — spritemap · ' + anims.length +
-    (anims.length === 1 ? ' animación · ' : ' animaciones · ') + 'lienzo ' + sheet.cellW + '×' + sheet.cellH;
+  $('imageInfo').textContent = t('sheet.spritemapInfo', {
+    name: sheet.name, w: sheet.cellW, h: sheet.cellH,
+    anims: anims.length + ' ' + tn('sheet.animsOne', 'sheet.animsOther', anims.length)
+  });
   checkShaderAlpha();
   requestRender();
 }
@@ -408,7 +418,7 @@ function applyAtlas(atlas, name) {
 function loadSpritemapFiles(files) {
   const api = window.FunkyAtlas;
   if (!api) {
-    $('imageInfo').textContent = 'No se cargó spritemap.js: no se pueden leer spritemaps.';
+    $('imageInfo').textContent = t('sheet.noLib');
     return;
   }
   const entries = Array.from(files || []).map((f) => ({
@@ -416,11 +426,10 @@ function loadSpritemapFiles(files) {
     blob: async () => f
   }));
   if (!entries.length) return;
-  $('imageInfo').textContent = 'Leyendo el spritemap…';
+  $('imageInfo').textContent = t('sheet.readingSpritemap');
   api.findBundles(entries).then((bundles) => {
     if (!bundles.length) {
-      $('imageInfo').textContent = 'No encontré un spritemap. Hacen falta Animation.json, ' +
-        'spritemapN.json y su PNG: cargalos juntos o elegí la carpeta.';
+      $('imageInfo').textContent = t('sheet.noBundles');
       return;
     }
     const bundle = bundles.find((b) => b.anim) || bundles[0];
@@ -433,6 +442,6 @@ function loadSpritemapFiles(files) {
       }
     });
   }).catch((err) => {
-    $('imageInfo').textContent = 'Spritemap: ' + ((err && err.message) || err);
+    $('imageInfo').textContent = t('sheet.spritemapError', { msg: (err && err.message) || err });
   });
 }

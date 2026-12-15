@@ -89,7 +89,7 @@ function tlRemoveTrack(name) {
 function tlDeleteSelected() {
   const sel = state.timeline.sel;
   if (!sel) {
-    $('tlHint').textContent = 'Elegí un keyframe (el ◆ de la timeline) y volvé a tocar “Borrar key”.';
+    $('tlHint').textContent = t('tl.noSelection');
     return;
   }
   const tr = state.timeline.tracks.get(sel.name);
@@ -140,8 +140,7 @@ function tlRefreshKeyButtons() {
     const here = tr ? tr.keys.some((k) => Math.abs(k.t - at) < 1e-6) : false;
     btn.classList.toggle('on', !!here);
     btn.classList.toggle('animated', !!tr);
-    btn.title = (here ? 'Actualizar' : 'Fijar') + ' keyframe de ' + btn.dataset.name +
-      ' en t = ' + state.time.toFixed(2) + 's';
+    btn.title = t(here ? 'tl.keyUpdate' : 'tl.keySet', { name: btn.dataset.name, time: state.time.toFixed(2) });
   }
 }
 
@@ -166,14 +165,14 @@ function syncTimeline() {
     x.type = 'button';
     x.className = 'tl-x';
     x.textContent = '×';
-    x.title = 'Quitar la animación de ' + n;
+    x.title = t('tl.removeTrack', { name: n });
     x.addEventListener('click', () => tlRemoveTrack(n));
     row.appendChild(x);
     col.appendChild(row);
   }
   cv.width = Math.max(320, tlFrames() * state.timeline.px);
   cv.height = TL_RULER + Math.max(TL_MIN_ROWS, names.length) * TL_ROW;
-  $('tlZoomOut').textContent = state.timeline.px + ' px/cuadro';
+  $('tlZoomOut').textContent = state.timeline.px + ' ' + t('tl.pxPerFrame');
   drawTimeline();
 }
 
@@ -273,9 +272,7 @@ function drawTimeline() {
   $('tlTime').textContent = state.time.toFixed(2);
   $('tlFrame').textContent = String(Math.round(state.time * fps));
   $('tlFrames').textContent = String(frames);
-  $('tlHint').textContent = names.length
-    ? 'Arrastrá los ◆ para moverlos · clic para mover el tiempo · × quita la animación. El largo es la duración de exportación.'
-    : 'Elegí un tiempo, ajustá un parámetro del panel 4 y tocá ◆. El largo = duración de exportación (panel 6).';
+  $('tlHint').textContent = names.length ? t('tl.hintActive') : t('tl.hintEmpty');
 }
 
 function tlTrackAt(y) {

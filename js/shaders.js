@@ -192,8 +192,8 @@ function syncVertUI() {
   const on = !!state.vertSource;
   info.hidden = !on;
   info.textContent = on
-    ? 'Vertex shader: ' + state.vertName + '. Sus uniforms y atributos se conectan solos.'
-    : 'Sin .vert: el shader se dibuja sobre un quad de pantalla completa.';
+    ? t('shader.vertOn', { name: state.vertName })
+    : t('sec1.vertOff');
   row.hidden = !on;
 }
 
@@ -216,7 +216,7 @@ function loadVertFile(file) {
       syncVertUI();
       applyShader(state.source || $('fragSource').value, state.shaderLabel);
       $('shaderStatus').className = 'status err';
-      $('shaderStatus').textContent = 'No se pudo usar ' + file.name + ': ' + err;
+      $('shaderStatus').textContent = t('shader.vertUseFail', { name: file.name, err: err });
     }
   };
   reader.readAsText(file);

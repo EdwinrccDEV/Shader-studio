@@ -37,7 +37,9 @@ function applyShader(src, label, options) {
     state.glsl = glsl;
     state.vertGlsl = vertGlsl || '';
     state.gdMeta = gd ? gd.uniforms : {};
-    state.shaderLabel = label || 'personalizado';
+    state.shaderLabel = label || t('main.customLabel');
+    state.shaderLabelCustom = !label;
+    state.presetKey = (opts && opts.presetKey) || null;
     state.attribs.delete(prog);
 
     // valores por defecto de uniforms
@@ -66,7 +68,8 @@ function applyShader(src, label, options) {
     state.hasTime = state.uniforms.some((u) => TIME_RE.test(u.name));
 
     const sprite = gd ? true : usesBitmap(src);
-    $('statsSprite').textContent = sprite ? 'requerido' : 'opcional';
+    state.spriteRequired = sprite;
+    $('statsSprite').textContent = sprite ? t('shader.spriteRequired') : t('shader.spriteOptional');
     $('chipSprite').className = 'chip' + (sprite ? ' warn' : ' ok');
 
     if (opts.autoOutput !== false) {
@@ -82,21 +85,33 @@ function applyShader(src, label, options) {
     checkShaderAlpha();
     status.className = 'status ok';
     const ignoredIncludes = (String(src).match(/^[ \t]*#(?:include|import)\b/gm) || []).length;
-    status.textContent = 'Shader compilado.' +
-      (gd ? ' Godot: canvas_item.' : '') +
-      (floatCount ? ' Conversiones int → float: ' + floatCount + '.' : '') +
-      (ignoredIncludes ? ' #include/#import ignorados: ' + ignoredIncludes + '.' : '') +
-      (state.vertSource ? ' Vertex shader: ' + state.vertName + '.' : '') +
-      (gd && gd.warnings.length ? ' ' + gd.warnings.join(' ') : '');
+    state.statusInfo = {
+      gd: !!gd, floatCount: floatCount, ignoredIncludes: ignoredIncludes,
+      warnings: gd ? gd.warnings.slice() : []
+    };
+    state.statusOk = true;
+    status.textContent = compiledStatusText();
     return true;
   } catch (err) {
+    state.statusOk = false;
     status.className = 'status err';
     status.textContent = String(err && err.message ? err.message : err);
     $('glslOut').innerHTML = highlightGlsl(glsl || '');
     renderFragHighlight();
-    $('statsShader').textContent = state.shaderLabel + ' (error)';
+    $('statsShader').textContent = state.shaderLabel + t('shader.errorSuffix');
     return false;
   }
+}
+
+/** Texto de estado tras compilar (se rearma al cambiar de idioma). */
+function compiledStatusText() {
+  const info = state.statusInfo || {};
+  return t('shader.compiled') +
+    (info.gd ? t('shader.godot') : '') +
+    (info.floatCount ? t('shader.conversions', { count: info.floatCount }) : '') +
+    (info.ignoredIncludes ? t('shader.includes', { count: info.ignoredIncludes }) : '') +
+    (state.vertSource ? t('shader.vertex', { name: state.vertName }) : '') +
+    (info.warnings && info.warnings.length ? ' ' + info.warnings.map((k) => t(k)).join(' ') : '');
 }
 
 // 8. Parámetros
@@ -134,7 +149,7 @@ function rebuildParams() {
   if (!params.length) {
     const p = document.createElement('div');
     p.className = 'params-empty';
-    p.textContent = '— este shader no declara parámetros extra —';
+    p.textContent = t('sec4.emptyShader');
     host.appendChild(p);
     return;
   }

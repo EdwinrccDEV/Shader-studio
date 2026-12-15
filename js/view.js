@@ -39,7 +39,7 @@ function applyTheme(theme, save) {
   const btn = $('themeBtn');
   if (btn) {
     btn.textContent = light ? '☾' : '☀';
-    btn.title = light ? 'Pasar a modo oscuro' : 'Pasar a modo claro';
+    btn.title = light ? t('theme.toDark') : t('theme.toLight');
   }
   drawTimeline();
   if (save) {

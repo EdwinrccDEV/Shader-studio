@@ -137,7 +137,7 @@ function translateGdShader(src) {
   if (!/^\s*shader_type\s+\w+\s*;/m.test(text)) return null;
   const kind = (/^\s*shader_type\s+(\w+)\s*;/m.exec(text) || [])[1];
   if (kind !== 'canvas_item') {
-    throw new Error('Shader de Godot "' + kind + '": Shader Studio solo dibuja en 2D. Cambiá shader_type a canvas_item.');
+    throw new Error(t('godot.badType', { kind: kind }));
   }
 
   const warnings = [];
@@ -155,7 +155,7 @@ function translateGdShader(src) {
   const light = stripGdStage(body, 'light');
   body = light.src;
   if (vtx.found || light.found) {
-    warnings.push('vertex()/light() ignorados: el lienzo es un quad fijo.');
+    warnings.push('godot.warnStages');
   }
 
   // uniforms: sin hints, con su valor inicial
@@ -177,7 +177,7 @@ function translateGdShader(src) {
       varyings++;
       return type + ' ' + name + ' = ' + z + ';';
     });
-  if (varyings) warnings.push('varying en cero: vertex() no se ejecuta.');
+  if (varyings) warnings.push('godot.warnVarying');
 
   // literales con sufijo de Godot: 10.0f
   body = body.replace(/\b(\d+\.\d*|\.\d+|\d+)([eE][-+]?\d+)?f\b/g, '$1$2');
@@ -186,7 +186,7 @@ function translateGdShader(src) {
   body = body.replace(/\bvoid\s+fragment\s*\(\s*\)/, 'void main()');
 
   if (/\bSCREEN_TEXTURE\b/.test(body)) {
-    warnings.push('SCREEN_TEXTURE usa la imagen cargada.');
+    warnings.push('godot.warnScreen');
   }
 
   body = body

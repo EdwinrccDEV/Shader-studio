@@ -40,6 +40,14 @@ function presetSource(key) {
   return PRESETS[key] || null;
 }
 
+/** Nombre visible de un preset incluido. */
+function presetLabel(key) {
+  const p = PRESETS[key];
+  if (!p) return '';
+  const tr = t('preset.' + key);
+  return tr !== 'preset.' + key ? tr : p.label;
+}
+
 function syncPresetButtons() {
   const key = $('shaderPreset').value;
   $('deletePreset').disabled = key.indexOf('local:') !== 0;
@@ -52,12 +60,12 @@ function refreshPresetSelect(keep) {
   sel.textContent = '';
 
   const built = document.createElement('optgroup');
-  built.label = 'Incluidos';
+  built.label = t('presets.builtIn');
   for (const key of Object.keys(PRESETS)) {
     const o = document.createElement('option');
     o.value = key;
-    o.textContent = PRESETS[key].label +
-      (usesBitmap(PRESETS[key].source) ? ' — necesita sprite' : ' — sin sprite');
+    o.textContent = presetLabel(key) +
+      (usesBitmap(PRESETS[key].source) ? t('presets.needsSprite') : t('presets.noSprite'));
     built.appendChild(o);
   }
   sel.appendChild(built);
@@ -65,7 +73,7 @@ function refreshPresetSelect(keep) {
   const saved = savedPresets();
   if (saved.length) {
     const group = document.createElement('optgroup');
-    group.label = 'Guardados en este navegador';
+    group.label = t('presets.saved');
     for (const p of saved) {
       const o = document.createElement('option');
       o.value = 'local:' + p.name;
@@ -77,7 +85,7 @@ function refreshPresetSelect(keep) {
 
   const custom = document.createElement('option');
   custom.value = 'custom';
-  custom.textContent = 'Personalizado';
+  custom.textContent = t('common.custom');
   sel.appendChild(custom);
 
   const exists = Array.prototype.some.call(sel.options, (o) => o.value === current);
@@ -89,38 +97,38 @@ function refreshPresetSelect(keep) {
 function saveCurrentPreset() {
   const src = $('fragSource').value;
   if (!src.trim()) {
-    presetHint('No hay código para guardar.');
+    presetHint(t('presets.noCode'));
     return;
   }
   const suggested = String(state.shaderLabel || 'preset').replace(/\.(frag|glsl|gdshader)$/i, '');
   const name = ($('presetName').value.trim() || suggested).slice(0, 60);
   if (!name) {
-    presetHint('Falta el nombre del preset.');
+    presetHint(t('presets.noName'));
     return;
   }
   const list = savedPresets();
   const at = list.findIndex((p) => p.name === name);
-  if (at >= 0 && !window.confirm('Ya existe el preset "' + name + '". ¿Reemplazarlo?')) return;
+  if (at >= 0 && !window.confirm(t('presets.confirmReplace', { name: name }))) return;
   const entry = { name: name, source: src, savedAt: Date.now() };
   if (at >= 0) list[at] = entry;
   else list.push(entry);
   if (!storePresets(list)) {
-    presetHint('No se pudo guardar: almacenamiento bloqueado o sin espacio.');
+    presetHint(t('presets.saveFail'));
     return;
   }
   $('presetName').value = name;
   refreshPresetSelect('local:' + name);
-  presetHint('Preset "' + name + '" guardado (' + list.length + ' en total).');
+  presetHint(t('presets.savedMsg', { name: name, count: list.length }));
 }
 
 function deleteCurrentPreset() {
   const key = $('shaderPreset').value;
   if (key.indexOf('local:') !== 0) return;
   const name = key.slice(6);
-  if (!window.confirm('¿Borrar el preset "' + name + '"? No se puede deshacer.')) return;
+  if (!window.confirm(t('presets.confirmDelete', { name: name }))) return;
   storePresets(savedPresets().filter((p) => p.name !== name));
   refreshPresetSelect('custom');
-  presetHint('Preset "' + name + '" borrado.');
+  presetHint(t('presets.deletedMsg', { name: name }));
 }
 
 function loadPreset(key) {
@@ -129,7 +137,7 @@ function loadPreset(key) {
   $('fragSource').value = p.source;
   $('shaderPreset').value = key;
   syncPresetButtons();
-  applyShader(p.source, p.label);
+  applyShader(p.source, PRESETS[key] ? presetLabel(key) : p.label, { presetKey: PRESETS[key] ? key : null });
   if (!usesBitmap(p.source) && !state.image) {
     // mejor en lienzo cuadrado
     if (state.W !== 512 || state.H !== 512) {
