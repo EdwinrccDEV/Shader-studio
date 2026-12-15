@@ -322,9 +322,21 @@ function expectedParam(sigs, name, arity, a) {
 /** Operando completo de un argumento. */
 function argOperand(toks, a, b, types) {
   const start = toks[a];
-  if (start.kind === 'id' && toks[a + 1] && toks[a + 1].text === '.' && toks[b] && toks[b].kind === 'id') {
+  const endTok = toks[b];
+  if (!start || !endTok) return null;
+  // constructor: int(...), float(...), vecN(...)
+  if (start.kind === 'id' && toks[a + 1] && toks[a + 1].text === '(' && GL_SCALAR[start.text]) {
+    if (matchingClose(toks, a + 1) !== b) return null;
+    return {
+      type: GL_SCALAR[start.text] === 'int' ? 'int' : 'float',
+      start: start.start,
+      end: endTok.end,
+      literal: false
+    };
+  }
+  if (start.kind === 'id' && toks[a + 1] && toks[a + 1].text === '.' && endTok.kind === 'id') {
     const ty = GL_SCALAR[start.text] || types.get(start.text);
-    return ty ? { type: ty, start: start.start, end: toks[b].end, literal: false } : null;
+    return ty ? { type: ty, start: start.start, end: endTok.end, literal: false } : null;
   }
   const o = operandAt(toks, a, types);
   if (!o || o.end !== toks[b].end) return null;
@@ -645,9 +657,19 @@ function preprocess(src, es3, defaults, vertVaryings) {
   body = body.replace(/^[ \t]*#pragma[ \t]+opengl[ \t]*$/gm, '');
   body = stripUniformDefaults(body, defaults);
   // ES 3.00: loops con tope no constante
-  if (!es3) body = fixDynamicLoops(body, collectConstants(body));
+  if (!es3) {
+    body = fixDynamicLoops(body, collectConstants(body));
+    // Shadertoy usa texture(); en ES 1.00 es texture2D()
+    body = body.split('\n').map((line) =>
+      /^[ \t]*#/.test(line) ? line : line.replace(/\btexture\s*\(/g, 'texture2D(')
+    ).join('\n');
+  }
   const hoisted = hoistGlobals(body);
   body = hoisted.body;
+  // Shadertoy puro: solo mainImage(out vec4, in vec2)
+  const shadertoy = /\bvoid\s+mainImage\s*\(\s*(?:(?:out|inout|in)\s+)?vec4\s+\w+\s*,\s*(?:(?:out|inout|in)\s+)?vec2\s+\w+\s*\)/.test(body) &&
+    !/\bvoid\s+main\s*\(/.test(body) &&
+    !/^[ \t]*#define\s+mainImage\b/m.test(body);
 
   const has = (re) => re.test(body);
   const head = [];
@@ -701,6 +723,21 @@ function preprocess(src, es3, defaults, vertVaryings) {
   }
   // encabezado de Flixel: valores neutros
   const typed = (name) => new RegExp('\\b(?:lowp\\s+|mediump\\s+|highp\\s+)?(?:float|vec2|vec3|vec4|int|bool)\\s+' + name + '\\b').test(body);
+  // Shadertoy: iResolution e iChannelN
+  if (/\biResolution\b/.test(body) && !typed('iResolution')) {
+    head.push('uniform vec2 iResolution;');
+  }
+  const samplerDecl = (name) => new RegExp('\\buniform\\s+(?:(?:lowp|mediump|highp)\\s+)?sampler2D\\s+' + name + '\\b').test(body);
+  if (/\biChannel0\b/.test(body) && !samplerDecl('iChannel0') && !/#define\s+iChannel0\b/.test(body)) {
+    head.push('#define iChannel0 bitmap');
+  }
+  for (let n = 1; n < 4; n++) {
+    const ch = 'iChannel' + n;
+    if (new RegExp('\\b' + ch + '\\b').test(body) && !samplerDecl(ch) &&
+        !new RegExp('#define\\s+' + ch + '\\b').test(body)) {
+      head.push('uniform sampler2D ' + ch + ';');
+    }
+  }
   const injected = new Set();
   const need = (name, type) => {
     if (injected.has(name) || typed(name) || vertOut.has(name)) return;
@@ -763,7 +800,7 @@ function preprocess(src, es3, defaults, vertVaryings) {
       tail.push(h[1]);
     }
   }
-  if (/\bfragColor\b/.test(body) && !/#define\s+fragColor\b/.test(body)) {
+  if (!shadertoy && /\bfragColor\b/.test(body) && !/#define\s+fragColor\b/.test(body)) {
     head.push('#define fragColor ' + (es3 ? 'fnfFragColor' : 'gl_FragColor'));
   }
 
@@ -784,17 +821,24 @@ function preprocess(src, es3, defaults, vertVaryings) {
   }
 
   const wrapped = hoisted.assignments.length > 0;
+  const renameMain = wrapped && !shadertoy;
   const parts = [head.join('\n')];
-  if (wrapped) parts.push('#define main fnfMain');
+  if (renameMain) parts.push('#define main fnfMain');
   parts.push('#line 1');
   parts.push(body);
   if (tail.length) parts.push(tail.join('\n'));
-  if (wrapped) {
-    parts.push('#undef main');
-    parts.push('#undef mainImage');
+  if (wrapped || shadertoy) {
+    if (renameMain) {
+      parts.push('#undef main');
+      parts.push('#undef mainImage');
+    }
     parts.push('void main() {');
     for (const a of hoisted.assignments) parts.push('  ' + a);
-    parts.push('  fnfMain();');
+    if (shadertoy) {
+      parts.push('  mainImage(' + (es3 ? 'fnfFragColor' : 'gl_FragColor') + ', openfl_TextureCoordv * openfl_TextureSize);');
+    } else {
+      parts.push('  fnfMain();');
+    }
     parts.push('}');
   }
   return parts.join('\n');
