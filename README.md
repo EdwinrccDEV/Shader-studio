@@ -1,5 +1,7 @@
 # Shader Studio
 
+[Español](README.md) · [English](README.en.md) · [Português (Brasil)](README.pt-BR.md)
+
 Aplicación web local para aplicar shaders de `.frag` de FNF o `.gdshader` de Godot a una imagen y exportar el resultado como PNG o WebP animado. 
 
 ![Interfaz de Shader Studio](docs/capturas/01-interfaz-general.png)
@@ -51,6 +53,8 @@ El último indicador muestra el commit y la fecha de la última actualización d
 - **Columna derecha:** seis paneles numerados que siguen el orden de uso, de la carga del shader a la exportación.
 
 En pantallas de menos de 1020 px las columnas se apilan. La timeline está pensada para pantallas anchas.
+
+El encabezado tiene un selector de idioma: español, inglés y portugués brasileño. La aplicación detecta el idioma del navegador en la primera visita, mantiene el idioma elegido entre sesiones y el botón **Guía** abre la guía en ese idioma.
 
 ## Flujo de trabajo
 
@@ -259,10 +263,21 @@ ShaderStudio/
 │   ├── exportManager.js     PNG, WebP animado y ZIP
 │   ├── timelineManager.js   Timeline y keys
 │   ├── view.js              Zoom, tema y ciclo de dibujo
+│   ├── i18n.js              Traducciones y selector de idioma
 │   └── main.js              Eventos, arranque y API pública
+├── locales/
+│   ├── es.json              Textos en español
+│   ├── en.json              Textos en inglés
+│   ├── pt-BR.json           Textos en portugués brasileño
+│   └── bundle.js            Copia para file:// (generada)
+├── tools/
+│   └── build-locales.js     Genera locales/bundle.js desde los JSON
 ├── spritemap.js             Atlas de Adobe Animate
 ├── font.ttf                 Tipografía
 ├── windowIcon.png           Icono
+├── README.md                Guía en español
+├── README.en.md             Guía en inglés
+├── README.pt-BR.md          Guía en portugués
 └── lib/
     ├── astc.js              Lector de .astc
     ├── astc-wasm.js         Pegamento WebAssembly del decodificador ASTC

@@ -5,6 +5,11 @@
 const I18N_STORAGE = 'shaderStudio.lang';
 const I18N_FALLBACK = 'es';
 const I18N_LANGS = ['es', 'en', 'pt-BR'];
+const I18N_GUIDES = {
+  es: 'https://github.com/EdwinrccDEV/Shader-studio/blob/main/README.md',
+  en: 'https://github.com/EdwinrccDEV/Shader-studio/blob/main/README.en.md',
+  'pt-BR': 'https://github.com/EdwinrccDEV/Shader-studio/blob/main/README.pt-BR.md'
+};
 const i18n = { lang: I18N_FALLBACK, dict: {}, fallback: {} };
 
 /** Texto traducido. vars reemplaza los marcadores {nombre}. */
@@ -88,6 +93,9 @@ function applyLanguage(code, save) {
   document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
     el.placeholder = t(el.getAttribute('data-i18n-placeholder'));
   });
+
+  const guide = document.querySelector('a.guide-link');
+  if (guide) guide.href = I18N_GUIDES[code] || I18N_GUIDES[I18N_FALLBACK];
 
   const sel = document.getElementById('langSelect');
   if (sel) sel.value = code;
