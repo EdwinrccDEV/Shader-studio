@@ -31,8 +31,8 @@ async function exportPng() {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), state.W, state.H), 0, 0);
     const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
     if (!blob) throw new Error(t('exp.pngFail'));
-    const t = Math.round(state.time * 100) / 100;
-    download(blob, baseName() + '-t' + t.toFixed(2) + '.png');
+    const at = Math.round(state.time * 100) / 100;
+    download(blob, baseName() + '-t' + at.toFixed(2) + '.png');
     status.className = 'status ok';
     status.textContent = t('exp.pngReady', { w: state.W, h: state.H, kb: (blob.size / 1024).toFixed(1) });
   } catch (err) {
@@ -488,7 +488,7 @@ async function exportWebp() {
     const ahead = pool ? pool.size * 2 : 0;
     expProgress(t('exp.rendering', { done: 0, count: count }), '0%');
     for (let i = 0; i < count; i++) {
-      const t = (i / fps) * state.speed;
+      const frameTime = (i / fps) * state.speed;
       if (anim) {
         // recorte de cada animación
         const f = sheetFrameAt(i, fps, anim);
@@ -498,8 +498,8 @@ async function exportWebp() {
         }
       }
       const rgba = pool
-        ? readPixelsFlipped(t, poolRgba(pool, state.W, state.H))
-        : grabFrame(t);
+        ? readPixelsFlipped(frameTime, poolRgba(pool, state.W, state.H))
+        : grabFrame(frameTime);
       if (pool) {
         pending.push(poolEncodeFrame(pool, rgba, state.W, state.H, quality, frameMs));
         if (pending.length >= ahead) mux.addFrame(await pending.shift());
@@ -596,15 +596,15 @@ async function exportSheetZip() {
       const pending = [];
       const ahead = pool ? pool.size * 2 : 0;
       for (let i = 0; i < count; i++) {
-        const t = (i / fps) * state.speed;
+        const frameTime = (i / fps) * state.speed;
         const f = sheetFrameAt(i, fps, anim);
         if (state.sheet.frame !== f) {
           state.sheet.frame = f;
           applySheetFrame();
         }
         const rgba = pool
-          ? readPixelsFlipped(t, poolRgba(pool, state.W, state.H))
-          : grabFrame(t);
+          ? readPixelsFlipped(frameTime, poolRgba(pool, state.W, state.H))
+          : grabFrame(frameTime);
         if (pool) {
           pending.push(poolEncodeFrame(pool, rgba, state.W, state.H, quality, frameMs));
           if (pending.length >= ahead) mux.addFrame(await pending.shift());
